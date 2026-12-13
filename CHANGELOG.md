@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 — Portal "Mente Social"
+- Nova página `portal/`: cérebro 3D procedural feito de fibras (three.js), com sete regiões ligadas às sete áreas do jogo, painéis Sinapses, Sinal e Leitura, régua de rumo e linha-guia até a região em foco.
+- Jornada de sete dias: uma pergunta, um gesto e uma nota à noite por dia; cada envio voa para dentro do cérebro e acende a região. Notas livres por região, anel de progresso e fechamento com convite para jogar.
+- Girar, inclinar, aproximar e entrar no cérebro (mouse, toque e teclado), tema escuro e claro, abertura em duas palavras, layout próprio para celular.
+- Lógica do portal coberta por testes (`tests/portal`); `npm run build` passa a gerar também `dist/portal/index.html`.
+
 ## 0.4.0 — M4: Espelho, Escalas e Distritos
 - Templo do Espelho: Família, Escola, Trabalho e Estado ensinam verbos de socialização; a Ágora usa todos (indivíduo × sujeito, Aristóteles, alteridade).
 - Torre das Escalas: Cristal de Escala (X alterna RUA/micro e MAPA/macro), três andares com quadro de análise de duas colunas, chefe duplo (O Míope só é vulnerável no mapa; o Gigante Cego, na rua) e Prova de classificação de situações novas.
