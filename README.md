@@ -33,6 +33,22 @@ Controles: setas/WASD mover · **Z**/Enter interagir ou atacar · **X** liga o i
 
 Em obras: Praça final com O Senso Comum (ver `docs/DESIGN.md`).
 
+## Portal "Mente Social"
+
+`portal/` é uma página separada do jogo: um cérebro 3D feito de fibras de luz, cercado por painéis (Sinapses, Sinal, Leitura). Cada uma das sete regiões do cérebro corresponde a uma área do jogo. Em sete dias a pessoa responde uma pergunta, faz um gesto e anota algo à noite; cada envio "voa" para dentro do cérebro e acende a região em vermelho. Também dá para tocar numa região e mandar uma nota livre, girar, aproximar e entrar no cérebro, e trocar entre tema escuro e claro. As respostas ficam só no `localStorage` do navegador.
+
+```bash
+npm run dev:portal     # http://localhost:5173
+npm run build:portal   # dist/portal/index.html (arquivo único)
+npm run shots:portal   # screenshots do portal em shots/portal/ (precisa do build)
+```
+
+`npm run build` gera o jogo e o portal. No site publicado o portal fica em `/portal/` (no GitHub Pages: copie `dist/portal/index.html` para `portal/index.html` na branch `gh-pages`).
+
+- **Trocar textos ou tema do portal:** tudo está em `portal/src/content.ts` (marca, rótulos dos painéis e os sete dias).
+- **Cérebro:** `portal/src/brain/` gera as fibras por código (sem modelo 3D nem arquivos externos) e desenha com three.js; `contract.ts` é a interface que o resto do portal usa.
+- **Lógica pura e testada:** `portal/src/state.ts` (jornada, notas), `stats.ts` (números dos painéis), `storage.ts` (gravação entre abas), `layout.ts` (arranjo da tela), `gesture.ts` (toque × arrasto) e `labelLayout.ts` (quanto de cada rótulo aparece dentro do cérebro), com testes em `tests/portal/`.
+
 ## Estrutura
 
 ```
@@ -43,7 +59,8 @@ src/
   engine/              texturas procedurais, Player, Npc, estado/save, input, sons
   scenes/              Boot, Title, Room (sala genérica), UI (HUD, diálogo, Caderno, toque)
   puzzles/             controladores de sala: ligam a lógica aos objetos da cena
-tests/                 vitest (lógica + validação de conteúdo)
+portal/                portal "Mente Social": cérebro 3D + jornada de sete dias (página separada)
+tests/                 vitest (lógica + validação de conteúdo; tests/portal para o portal)
 tools/                 shots.cjs (QA visual headless), artifact.cjs, cenários de teste
 docs/                  DESIGN.md, CONTENT.md, DECISIONS.md
 ```
