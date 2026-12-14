@@ -7,10 +7,11 @@
 :root {
   /* mundo escuro (padrão) */
   --bg: #070608;
+  --bg-rgb: 7, 6, 8;
   --fg-rgb: 241, 239, 244;
   --accent-rgb: 219, 22, 26;
   --panel: rgba(10, 8, 14, 0.42);
-  --glass: rgba(9, 7, 12, 0.4);
+  --glass: rgba(9, 7, 12, 0.48);
   --sheet: rgba(10, 8, 14, 0.82);
   --hair: rgba(241, 239, 244, 0.13);
   --rule: rgba(241, 239, 244, 0.08);
@@ -20,9 +21,12 @@
   --metal: conic-gradient(from 0deg, #f4f2f6, #a9a7ab 45deg, #f4f2f6 90deg, #a9a7ab 135deg, #f4f2f6 180deg, #a9a7ab 225deg, #f4f2f6 270deg, #a9a7ab 315deg, #f4f2f6);
   --metal-edge: inset 0 0 0 1px rgba(0, 0, 0, 0.3), inset 0 0 6px rgba(0, 0, 0, 0.14), 0 2px 10px rgba(0, 0, 0, 0.5);
   --ink: #26252a;
+  /* opacidade do texto em três degraus; o terceiro ainda passa de 4,5:1 sobre o vidro */
   --a2: 0.64;
-  --a3: 0.5;
+  --a3: 0.56;
   --a4: 0.3;
+  /* vermelho para texto pequeno: o da marca, mais claro no escuro para passar de 4,5:1 */
+  --accent-text: rgb(244, 63, 66);
 
   --accent: rgb(var(--accent-rgb));
   --text: rgb(var(--fg-rgb));
@@ -49,6 +53,7 @@
 }
 :root[data-theme='light'] {
   --bg: #f1eff4;
+  --bg-rgb: 241, 239, 244;
   --fg-rgb: 14, 12, 16;
   --accent-rgb: 212, 23, 26;
   --panel: rgba(246, 244, 249, 0.5);
@@ -61,9 +66,10 @@
   --lift: 0 8px 18px -6px rgba(14, 12, 16, 0.16), 0 1px 2px rgba(14, 12, 16, 0.06);
   --metal: conic-gradient(from 0deg, #f6f6f8, #c4c4c7 45deg, #f6f6f8 90deg, #c4c4c7 135deg, #f6f6f8 180deg, #c4c4c7 225deg, #f6f6f8 270deg, #c4c4c7 315deg, #f6f6f8);
   --metal-edge: inset 0 0 0 1px rgba(0, 0, 0, 0.2), inset 0 0 5px rgba(0, 0, 0, 0.08), 0 3px 8px rgba(14, 12, 16, 0.18);
-  --a2: 0.66;
-  --a3: 0.56;
+  --a2: 0.7;
+  --a3: 0.62;
   --a4: 0.34;
+  --accent-text: rgb(var(--accent-rgb));
   color-scheme: light;
 }
 
@@ -88,11 +94,13 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 body.is-dragging #brain { cursor: grabbing; }
-#brain:focus-visible { outline: 1px solid var(--line-strong); outline-offset: -6px; }
+#brain:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
 button, input, textarea { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .icon { width: 1em; height: 1em; display: block; flex: none; }
+/* só para leitores de tela */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .no-webgl {
   position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); margin: 0;
   max-width: 30ch; text-align: center; color: var(--text-2); font-size: var(--fs-body);
@@ -122,7 +130,7 @@ body:not(.is-ready) .hud { opacity: 0; }
   border-radius: max(3px, calc(var(--u) * 2.2));
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
-  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.35s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.35s ease, visibility 0s;
 }
 .panel { padding: calc(var(--pad) * 0.86) var(--pad) calc(var(--pad) * 0.9); display: flex; flex-direction: column; min-width: 0; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: calc(var(--u) * 7); min-height: calc(var(--u) * 11); }
@@ -133,7 +141,7 @@ body:not(.is-ready) .hud { opacity: 0; }
 }
 .panel-title { font-size: var(--fs-title); color: var(--text-2); display: inline-flex; align-items: center; gap: calc(var(--u) * 5); white-space: nowrap; }
 .dot { width: calc(var(--u) * 4); height: calc(var(--u) * 4); min-width: 5px; min-height: 5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 calc(var(--u) * 5) calc(var(--u) * 1) rgba(var(--accent-rgb), 0.55); flex: none; }
-.panel-status { font-size: var(--fs-cap); color: rgba(var(--accent-rgb), 0.92); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.panel-status { font-size: var(--fs-cap); color: var(--accent-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(var(--u) * 5); margin-top: calc(var(--u) * 8); }
 .stat { display: flex; flex-direction: column; gap: calc(var(--u) * 3.5); min-width: 0; }
 .stat-cap { font-size: var(--fs-cap); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
@@ -151,7 +159,7 @@ body:not(.is-ready) .hud { opacity: 0; }
 .ro-value { font-size: max(10px, calc(var(--u) * 7.4)); color: var(--text); margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: calc(var(--u) * 44); }
 .ro-row-plain .ro-value { justify-self: end; }
 .ro-track { height: 1px; background: rgba(var(--fg-rgb), 0.1); position: relative; display: block; }
-.ro-fill { position: absolute; left: 0; top: -0.5px; height: 2px; width: 100%; border-radius: 2px; background: var(--accent); transform-origin: left center; transform: scaleX(0.004); transition: transform 0.25s linear; }
+.ro-fill { position: absolute; left: 0; top: -0.5px; height: 2px; width: 100%; border-radius: 2px; background: var(--accent); transform-origin: left center; transform: scaleX(0.004); }
 
 .compass { display: flex; flex-direction: column; align-items: center; gap: calc(var(--u) * 2); width: calc(var(--u) * 120); min-width: 96px; }
 .compass-deg { font-size: max(9.5px, calc(var(--u) * 6.2)); font-weight: 500; color: var(--text-3); font-variant-numeric: tabular-nums; line-height: 1; }
@@ -235,15 +243,26 @@ body.is-ready .panel-readout { animation-delay: 0.2s; }
 body.is-ready .compass { animation-delay: 0.3s; }
 @keyframes rise { from { opacity: 0; translate: 0 calc(var(--u) * 8); } to { opacity: 1; translate: 0 0; } }
 
-/* cada estado mostra só o que precisa: com a jornada aberta a Leitura sai; escrevendo uma nota, saem os painéis */
-.col, .topbar, .dock { transition: opacity 0.45s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease; }
-body:is([data-view='journey'], [data-view='day'], [data-view='done'], [data-view='about']):not(.is-compact) .panel-readout { opacity: 0; pointer-events: none; }
-body.has-note:not(.is-compact) .col-left, body.has-note:not(.is-compact) .panel-readout { opacity: 0; pointer-events: none; }
+/* cada estado mostra só o que precisa: com a jornada aberta a Leitura sai; escrevendo uma nota, saem os painéis.
+   O que sai some de vez quando o esmaecer termina (sem toque, sem Tab, fora da árvore de acessibilidade):
+   `visibility` muda depois da opacidade ao sumir, e logo de cara ao voltar. */
+.col, .topbar, .dock { transition: opacity 0.45s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, visibility 0s; }
+body:is([data-view='journey'], [data-view='day'], [data-view='done'], [data-view='about']):not(.is-compact) .panel-readout,
+body.has-note:not(.is-compact) .panel-readout {
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.35s ease, visibility 0s linear 0.35s;
+}
+body.has-note:not(.is-compact) .col-left { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.45s ease, visibility 0s linear 0.45s; }
 body.has-note:not(.is-compact) .col-left .panel { pointer-events: none; }
-/* dentro do cérebro o HUD recua para as fibras aparecerem */
-body.is-inside:not(.has-note) .col { opacity: 0.38; }
-body.is-inside:not(.has-note) .col:hover, body.is-inside:not(.has-note) .col:focus-within { opacity: 1; }
+/* dentro do cérebro o HUD recua para as fibras aparecerem: apagam os gráficos, as barras e os pontos; o texto fica legível */
+.col :is(canvas, .ro-track, .dot) { transition: opacity 0.45s ease; }
+body.is-inside:not(.has-note):not(.is-compact) .col :is(canvas, .ro-track, .dot) { opacity: 0.38; }
+body.is-inside:not(.has-note):not(.is-compact) .col:is(:hover, :focus-within) :is(canvas, .ro-track, .dot) { opacity: 1; }
 body.is-inside .brackets { opacity: 0.4; }
+/* o grau da bússola fica direto sobre as fibras: dentro do cérebro ganha o fundo macio dos números dos rótulos */
+body.is-inside .compass-deg { background: rgba(var(--bg-rgb), 0.9); box-shadow: 0 0 3px 2px rgba(var(--bg-rgb), 0.9); border-radius: 2px; }
+/* no claro, dentro do cérebro o vidro fica sobre as fibras rosadas: o vermelho do texto pequeno escurece um pouco */
+:root[data-theme='light'] body.is-inside { --accent-text: rgb(195, 21, 24); }
 
 /* ————— linha-guia: nome da região no canto, ponto vermelho, um trecho reto e a linha até o cérebro */
 .callout { position: absolute; inset: 0; opacity: 0; transition: opacity 0.4s ease; }
@@ -258,16 +277,20 @@ body.is-inside .brackets { opacity: 0.4; }
 .callout.is-swap .callout-name { display: inline-block; animation: swap 0.45s ease both; }
 @keyframes swap { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
 
-/* ————— rótulos dentro do cérebro */
-.labels3d { position: absolute; inset: 0; display: none; }
-.labels3d.is-on { display: block; }
+/* ————— rótulos dentro do cérebro: os sete ficam sempre na ordem do Tab; a opacidade e o toque vêm do JS
+   (fora do cérebro só aparece o que tem o foco do teclado, por cima dos cartões) */
+.labels3d { position: absolute; inset: 0; }
+.hud .l3 { opacity: 0; pointer-events: none; }
+.l3:focus-visible { z-index: 25; }
 .l3 {
   position: absolute; left: 0; top: 0; margin: -6px 0 0 9px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left;
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; color: var(--text); will-change: transform, opacity;
 }
 .l3::before { content: ''; position: absolute; left: -11px; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.9); }
+/* nome e números ficam sobre as fibras: um fundo macio da cor do fundo por baixo de cada um (some sobre o fundo liso) */
+.l3-name, .l3-count { background: rgba(var(--bg-rgb), 0.9); box-shadow: 0 0 3px 2px rgba(var(--bg-rgb), 0.9); border-radius: 2px; }
 .l3-name { font-size: var(--fs-title); line-height: 1.2; text-shadow: 0 0 12px var(--bg), 0 0 4px var(--bg); }
-.l3-count { font-size: var(--fs-cap); line-height: 1.2; color: var(--text-3); font-variant-numeric: tabular-nums; text-shadow: 0 0 8px var(--bg); }
+.l3-count { font-size: var(--fs-cap); line-height: 1.2; color: var(--text-2); font-variant-numeric: tabular-nums; text-shadow: 0 0 8px var(--bg); }
 .l3-notes { display: flex; flex-direction: column; gap: 2px; margin-top: 3px; }
 .l3-notes i { font-family: var(--font-body); font-style: normal; font-size: var(--fs-cap); color: var(--text-2); white-space: nowrap; text-shadow: 0 0 10px var(--bg), 0 0 3px var(--bg); }
 
@@ -284,11 +307,14 @@ body.is-inside .brackets { opacity: 0.4; }
   padding: calc(var(--pad) * 0.92) var(--pad) calc(var(--pad) * 0.9);
   background: var(--glass); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   display: flex; flex-direction: column; gap: calc(var(--u) * 10);
-  animation: card-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   overflow: auto; overscroll-behavior: contain;
 }
+/* a entrada toca só quando a vista (ou o dia) muda; cliques dentro do cartão não o fazem piscar */
+.card.is-entering { animation: card-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes card-in { from { opacity: 0; transform: translateY(calc(var(--u) * 10)) scale(0.99); } to { opacity: 1; transform: none; } }
-.card-close { position: absolute; right: 4px; top: 3px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; background: none; border-radius: 50%; color: var(--text-4); cursor: pointer; font-size: 12px; z-index: 1; }
+/* o próprio cartão recebe o foco quando o controle de antes some (não é um controle: sem anel) */
+.card:focus { outline: none; }
+.card-close { position: absolute; right: 4px; top: 3px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; background: none; border-radius: 50%; color: var(--text-2); cursor: pointer; font-size: 12px; z-index: 1; }
 .card-close:hover { color: var(--text); }
 .card-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-right: 20px; }
 .card-eyebrow { margin: 0; font-size: var(--fs-title); color: var(--text-2); display: inline-flex; align-items: center; gap: calc(var(--u) * 5); line-height: 1.3; }
@@ -299,7 +325,7 @@ body.is-inside .brackets { opacity: 0.4; }
 .context { margin: 0; font-size: var(--fs-body); color: var(--text-2); max-width: 70ch; }
 .card-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; min-height: calc(var(--u) * 30); }
 .card-foot-split { justify-content: space-between; flex-wrap: wrap; }
-.sent { font-size: var(--fs-cap); color: rgba(var(--accent-rgb), 0.95); margin-right: auto; }
+.sent { font-size: var(--fs-cap); color: var(--accent-text); margin-right: auto; }
 
 /* ação: rótulo, ponto vermelho, fio curto e o disco */
 .action { display: inline-flex; align-items: center; justify-content: flex-end; margin-left: auto; }
@@ -325,22 +351,30 @@ body.is-inside .brackets { opacity: 0.4; }
 /* campo: texto direto sobre o vidro, com um fio embaixo */
 .field, .note-input {
   width: 100%; background: transparent; border: 0; border-bottom: 1px solid var(--rule); border-radius: 0; resize: none;
-  padding: calc(var(--u) * 5) calc(var(--u) * 2); font-size: max(16px, calc(var(--u) * 9.7)); line-height: 1.45; color: var(--text); outline: none;
-  transition: border-color 0.2s ease;
+  padding: calc(var(--u) * 5) calc(var(--u) * 2); font-size: max(16px, calc(var(--u) * 9.7)); line-height: 1.45; color: var(--text);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 .field { min-height: calc(var(--u) * 56); }
 .field::placeholder, .note-input::placeholder { color: var(--text-3); opacity: 1; }
 .field:focus, .note-input:focus { border-bottom-color: rgba(var(--accent-rgb), 0.8); }
+/* com o foco, o fio vira um traço vermelho de 2px (o anel transparente aparece no modo de alto contraste) */
+.field:focus-visible, .note-input:focus-visible { outline: 2px solid transparent; outline-offset: 0; border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
 .field.is-empty { border-bottom-color: var(--accent); animation: nudge 0.3s ease; }
 @keyframes nudge { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
 
 .ingame { display: flex; flex-direction: column; gap: calc(var(--u) * 4); padding-top: calc(var(--u) * 8); border-top: 1px solid var(--rule); }
 .ingame-cap { font-size: var(--fs-cap); color: var(--text-3); }
 .ingame-link, .btn-link { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-decoration: none; font-size: var(--fs-action); font-weight: 600; align-self: flex-start; border-bottom: 1px solid rgba(var(--accent-rgb), 0.7); padding: 4px 0; }
-.ingame-link:hover, .btn-link:hover { color: var(--accent); }
+.ingame-link:hover, .btn-link:hover { color: var(--accent-text); }
 .btn-ghost { border: 1px solid var(--hair); background: none; border-radius: 999px; padding: 8px 14px; font-size: var(--fs-tab); color: var(--text-2); cursor: pointer; }
 .btn-ghost:hover { color: var(--text); border-color: var(--line-strong); }
-.btn-ghost.is-armed { color: var(--accent); border-color: var(--line-strong); }
+.btn-ghost.is-armed { color: var(--accent-text); border-color: var(--line-strong); }
+/* apagar armado: "Cancelar" no lugar do botão (com pelo menos a largura dele, posta pelo JS) e a confirmação à
+   direita. Sem espaço, a confirmação ganha uma linha só dela, do lado oposto ao que o cartão cresce: embaixo no
+   palco e no celular deitado (o cartão cresce para baixo), em cima na folha do celular em pé (ela cresce para
+   cima). Assim "Cancelar" não sai do lugar e a confirmação nunca fica onde o botão estava. */
+.reset-pair { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+body.is-compact:not(.is-landscape) .reset-pair { flex-wrap: wrap-reverse; }
 
 /* fileira dos sete dias: números apagados; o dia aberto vira um disco */
 .stepper { display: flex; justify-content: space-between; align-items: center; margin-top: calc(var(--u) * 2); padding-top: calc(var(--u) * 9); border-top: 1px solid var(--rule); }
@@ -392,10 +426,17 @@ body.is-inside .brackets { opacity: 0.4; }
 .dock-links { position: absolute; left: 0; bottom: 0; display: flex; gap: calc(var(--u) * 14); align-items: center; }
 .dock-link, .dock-btn { border: 0; background: none; padding: 6px 0; cursor: pointer; color: var(--text-3); font-size: var(--fs-tab); font-weight: 500; text-decoration: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .dock-link:hover, .dock-btn:hover { color: var(--text); }
+/* com o cérebro perto, as fibras passam por trás dos links: um halo da cor do fundo; dentro dele, também um fundo
+   macio da mesma cor, como sob os números dos rótulos (os dois somem sobre o fundo liso) */
+.dock-link { text-shadow: 0 0 1px var(--bg), 0 0 3px var(--bg), 0 0 8px var(--bg); }
+body.is-inside .dock-link { background: rgba(var(--bg-rgb), 0.9); box-shadow: 0 0 4px 3px rgba(var(--bg-rgb), 0.9); border-radius: 2px; }
 .dock-btn { color: var(--text-2); border: 1px solid var(--hair); border-radius: 999px; padding: 6px 13px; background: var(--panel); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); gap: 7px; }
 .dock-btn .icon { font-size: 1.25em; }
-body:not(.is-compact):not([data-view='none']) .dock-btn { opacity: 0; pointer-events: none; }
-.dock-btn { transition: opacity 0.3s ease, color 0.2s ease; }
+/* com um cartão aberto (e antes do primeiro), o botão de zoom sai: some de vez quando termina de esmaecer */
+.dock-btn { transition: opacity 0.3s ease, visibility 0s, color 0.2s ease; }
+body:not(.is-compact):not([data-view='none']) .dock-btn { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.3s ease, visibility 0s linear 0.3s, color 0.2s ease; }
+/* em pausa, as animações sem fim param onde estão */
+body.is-paused .ring-tick { animation-play-state: paused; }
 
 /* ————— voo do texto */
 .flight-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 30; }
@@ -403,9 +444,10 @@ body:not(.is-compact):not([data-view='none']) .dock-btn { opacity: 0; pointer-ev
 .plus { position: fixed; left: 0; top: 0; font-family: var(--font-display); font-size: var(--fs-cap); color: var(--accent); white-space: nowrap; text-shadow: 0 0 8px rgba(var(--accent-rgb), 0.55); pointer-events: none; }
 .flight-ch { display: inline-block; will-change: transform, opacity; text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.55); }
 
-/* ————— abertura */
-.intro { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 40; transition: opacity 0.5s ease; }
-.intro.is-out { opacity: 0; }
+/* ————— abertura: o véu fica com o toque que a pula (nada chega ao HUD ainda invisível nem ao cérebro);
+   ao sair, deixa o ponteiro passar */
+.intro { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: auto; touch-action: none; z-index: 40; transition: opacity 0.5s ease; }
+.intro.is-out { opacity: 0; pointer-events: none; }
 .intro-word { font-family: var(--font-body); font-weight: 760; font-size: clamp(34px, 9.6vw, 168px); letter-spacing: 0.035em; line-height: 1; color: var(--text); opacity: 0; text-align: center; padding: 0 4vw; }
 .intro-word.is-in { animation: word 1.25s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes word {
@@ -448,13 +490,84 @@ body.is-compact .notebar .action { align-self: flex-end; }
 body.is-compact .dock { left: 14px; right: 14px; bottom: calc(6px + env(safe-area-inset-bottom)); justify-content: space-between; gap: 10px; }
 body.is-compact .dock-links { position: static; gap: 14px; }
 body.is-compact .dock-btn { padding: 6px 11px; }
-body.is-compact:not([data-view='none']) .rail, body.is-compact:not([data-view='none']) .dock,
-body.is-compact.has-note .rail, body.is-compact.has-note .dock { opacity: 0; pointer-events: none; }
-body.is-compact .rail, body.is-compact .dock { transition: opacity 0.3s ease; }
+/* com a folha ou a nota abertas (e antes do primeiro cartão), o trilho e o rodapé saem: some de vez quando terminam de esmaecer */
+body.is-compact .rail, body.is-compact .dock { transition: opacity 0.3s ease, visibility 0s; }
+body.is-compact:not([data-view='none']) :is(.rail, .dock), body.is-compact.has-note :is(.rail, .dock) {
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.3s ease, visibility 0s linear 0.3s;
+}
+body.is-compact:not([data-view='none']) :is(.rail, .dock) *, body.is-compact.has-note :is(.rail, .dock) * { pointer-events: none; }
 body.is-compact .l3-notes { display: none; }
+/* telas baixas (celular deitado, zoom alto): o trilho vira uma faixa só com os números, sem os gráficos.
+   O cérebro cabe acima dela (main.ts) */
 @media (max-height: 520px) {
-  body.is-compact .rail { display: none; }
+  body.is-compact .rail { gap: 8px; }
+  body.is-compact .panel { flex: 0 0 auto; width: auto; }
+  body.is-compact .panel-head { margin-bottom: 0; min-height: 0; }
+  body.is-compact :is(.syn-net, .syn-bars, .sig-wave, .ro-track) { display: none; }
+  body.is-compact .stats { grid-template-columns: repeat(3, auto); column-gap: 14px; margin-top: 6px; }
+  body.is-compact .readout-rows { flex-direction: row; gap: 12px; margin-top: 6px; }
+  body.is-compact .ro-row { display: flex; flex-direction: column; align-items: flex-start; gap: calc(var(--u) * 3.5); min-height: 0; border-top: 0; }
+  body.is-compact .ro-label { font-size: var(--fs-cap); line-height: 1.2; }
+  /* larguras fixas: a faixa não pula quando um número ganha um dígito */
+  body.is-compact .ro-value { font-size: var(--fs-value); line-height: 1.2; text-align: left; min-width: 4.8em; }
+  body.is-compact .ro-row:nth-child(n + 4) .ro-value { min-width: 3em; }
+  body.is-compact .ro-row:last-child .ro-value { min-width: 6em; }
   body.is-compact .card { max-height: 74vh; }
+}
+/* celular deitado: o cartão e a nota encostam à direita, abaixo da barra, e o cérebro fica à esquerda */
+body.is-compact.is-landscape .stage, body.is-compact.is-landscape .stage[data-view='gauge'] {
+  left: auto; right: max(10px, env(safe-area-inset-right));
+  top: calc(max(10px, env(safe-area-inset-top)) + 56px); bottom: calc(10px + env(safe-area-inset-bottom));
+  width: min(54vw, 540px);
+}
+body.is-compact.is-landscape .card { max-height: 100%; }
+body.is-compact.is-landscape .notebar {
+  left: auto; right: max(10px, env(safe-area-inset-right));
+  top: calc(max(10px, env(safe-area-inset-top)) + 56px); bottom: auto;
+  width: min(54vw, 540px);
+}
+
+/* toque: os controles pequenos ganham uma área de toque de 44×44 px, invisível, sem mudar o desenho
+   nem encostar na área do vizinho */
+@media (pointer: coarse) {
+  .tab, .dock-link, .dock-btn { position: relative; }
+  :is(.card .card-close, body.is-compact .notebar .card-close, .tab, .dock-link, .dock-btn, .step)::before { content: ''; position: absolute; }
+  /* o X fica no canto: a área cresce para dentro do cartão */
+  .card .card-close::before { inset: -3px -4px -13px -12px; }
+  /* na barra da nota o campo fica a 10 px do X: a área cresce até a beira do campo e o resto vai para a direita */
+  body.is-compact .notebar .card-close::before { inset: -3px -6px -13px -10px; }
+  .dock-link::before { inset: -9px -7px; }
+  /* "Jogar Pólis" já é largo: deixa o vão inteiro para "Sobre", que é curto (o vão é o gap de .dock-links) */
+  .dock-link:first-child::before { right: 0; }
+  .dock-link:first-child + .dock-link::before { left: calc(var(--u) * -14); }
+  body.is-compact .dock-link:first-child + .dock-link::before { left: -14px; }
+  /* o botão tem borda de 1 px: a área conta da borda para fora */
+  .dock-btn::before { inset: -9px -1px; }
+  .tab::before { inset: -8px 0; }
+  .step::before { inset: -7px; }
+}
+/* fileira de dias muito estreita: os vãos entre os dias ficam com menos de 14 px, a área só cresce na altura */
+@media (pointer: coarse) and (max-width: 339.98px) {
+  .step::before { inset: -7px 0; }
+}
+/* celular bem estreito (até 349 px): o rodapé tira a lupa do botão de zoom e aperta as margens e os vãos, para os
+   quatro controles caberem com o texto inteiro (com "Retomar", o rótulo mais largo da pausa). As áreas de toque
+   acompanham os vãos novos: continuam com 44 px e sem encostar uma na outra */
+@media (max-width: 349.98px) {
+  body.is-compact .dock { left: 10px; right: 10px; }
+  body.is-compact .dock-links { gap: 12px; }
+  body.is-compact .dock-btn .icon { display: none; }
+}
+@media (pointer: coarse) and (max-width: 349.98px) {
+  body.is-compact .dock-link::before { inset: -9px -6px; }
+  body.is-compact .dock-link:first-child::before { right: 0; }
+  body.is-compact .dock-link:first-child + .dock-link::before { left: -12px; }
+}
+
+/* alto contraste do sistema: o dia aberto ganha um anel e o disco da chave de tema continua visível */
+@media (forced-colors: active) {
+  .step.is-current { outline: 2px solid CanvasText; outline-offset: -2px; }
+  .tt-knob { forced-color-adjust: none; background: CanvasText; }
 }
 
 @media (prefers-reduced-motion: reduce) {

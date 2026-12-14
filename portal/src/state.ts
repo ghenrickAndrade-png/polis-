@@ -23,17 +23,31 @@ export interface Signal {
 
 export interface PortalState {
   v: number;
-  theme: Theme;
+  /** tema escolhido pela pessoa na chave; null = nenhuma escolha (vale o da página hospedeira, ou o escuro) */
+  theme: Theme | null;
   introSeen: boolean;
   startedAt: number | null;
   signals: Signal[];
 }
 
-export function initialState(theme: Theme = 'dark'): PortalState {
+export function initialState(theme: Theme | null = null): PortalState {
   return { v: STATE_VERSION, theme, introSeen: false, startedAt: null, signals: [] };
 }
 
 const clampText = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
+
+/** Maior instante que um `Date` representa (em ms, a partir de 1970). */
+const MAX_DATE = 8.64e15;
+
+/**
+ * Instante salvo que um `Date` representa: depois de 1970 e dentro do alcance de `Date`.
+ * Não compara com o relógio: um relógio atrasado (acertado depois, trocado à mão, bateria zerada) faria
+ * respostas verdadeiras parecerem "do futuro", e descartá-las aqui as apagaria na próxima gravação.
+ * Quem mostra datas limita ao agora (stats.ts).
+ */
+export function validTime(t: unknown): t is number {
+  return typeof t === 'number' && Number.isFinite(t) && t > 0 && t <= MAX_DATE;
+}
 
 function isSignal(x: unknown): x is Signal {
   if (!x || typeof x !== 'object') return false;
@@ -42,22 +56,30 @@ function isSignal(x: unknown): x is Signal {
     (s.kind === 'answer' || s.kind === 'move' || s.kind === 'tonight' || s.kind === 'note') &&
     Number.isInteger(s.day) && (s.day as number) >= 0 && (s.day as number) <= DAY_COUNT &&
     Number.isInteger(s.region) && (s.region as number) >= 0 && (s.region as number) < REGION_COUNT &&
-    typeof s.text === 'string' && typeof s.at === 'number' && Number.isFinite(s.at)
+    typeof s.text === 'string' && validTime(s.at)
   );
 }
 
-/** Lê um estado salvo (possivelmente antigo ou corrompido) sem nunca lançar erro. */
-export function reviveState(raw: unknown, fallbackTheme: Theme = 'dark'): PortalState {
+/**
+ * Lê um estado salvo (possivelmente antigo ou corrompido) sem nunca lançar erro.
+ * Sinais com instante impossível (fora do alcance de `Date`) são descartados; instantes à frente do relógio
+ * ficam (ver `validTime`). Sem um início válido (saves antigos, valor corrompido), o início é o primeiro
+ * passo da jornada: nota livre não conta como começar.
+ * Um tema salvo vale como escolha da pessoa (saves antigos também); sem ele, `fallbackTheme` (em geral, nenhum).
+ */
+export function reviveState(raw: unknown, fallbackTheme: Theme | null = null): PortalState {
   const base = initialState(fallbackTheme);
   if (!raw || typeof raw !== 'object') return base;
   const r = raw as Record<string, unknown>;
-  const signals = Array.isArray(r.signals) ? r.signals.filter(isSignal).map((s) => ({ ...s, text: s.text.slice(0, MAX_TEXT) })) : [];
+  const signals = Array.isArray(r.signals)
+    ? r.signals.filter(isSignal).map((s) => ({ ...s, text: s.text.slice(0, MAX_TEXT) }))
+    : [];
   signals.sort((a, b) => a.at - b.at);
   return {
     v: STATE_VERSION,
     theme: r.theme === 'light' || r.theme === 'dark' ? r.theme : fallbackTheme,
     introSeen: r.introSeen === true,
-    startedAt: typeof r.startedAt === 'number' && Number.isFinite(r.startedAt) ? r.startedAt : signals.length ? signals[0].at : null,
+    startedAt: validTime(r.startedAt) ? r.startedAt : (signals.find((x) => x.kind !== 'note')?.at ?? null),
     signals,
   };
 }
@@ -66,8 +88,19 @@ export function startJourney(s: PortalState, now: number): PortalState {
   return s.startedAt === null ? { ...s, startedAt: now } : s;
 }
 
+/** Escolha explícita de tema (só a chave de tema chama isto). */
 export function setTheme(s: PortalState, theme: Theme): PortalState {
   return { ...s, theme };
+}
+
+/** Mesmo conteúdo, campo a campo (para saber se outra aba mudou o que está salvo). */
+export function sameState(a: PortalState, b: PortalState): boolean {
+  if (a === b) return true;
+  if (a.v !== b.v || a.theme !== b.theme || a.introSeen !== b.introSeen || a.startedAt !== b.startedAt || a.signals.length !== b.signals.length) return false;
+  return a.signals.every((x, i) => {
+    const y = b.signals[i];
+    return x.kind === y.kind && x.day === y.day && x.region === y.region && x.text === y.text && x.at === y.at;
+  });
 }
 
 export function markIntroSeen(s: PortalState): PortalState {
@@ -131,6 +164,12 @@ export function journeyStatus(s: PortalState): JourneyStatus {
   return s.startedAt === null ? 'not-started' : 'running';
 }
 
+/** Recomeça a jornada: apaga respostas, gestos e noites, mas guarda as notas livres, o tema e a abertura vista. */
+export function resetJourney(s: PortalState): PortalState {
+  return { ...s, startedAt: null, signals: s.signals.filter((x) => x.kind === 'note') };
+}
+
+/** Apaga tudo o que foi enviado (jornada e notas); mantém só o tema escolhido (ou nenhum) e a abertura vista. */
 export function resetAll(s: PortalState): PortalState {
   return { ...initialState(s.theme), introSeen: s.introSeen };
 }

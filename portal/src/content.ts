@@ -87,7 +87,7 @@ export const UI = {
     stateLocked: 'bloqueado',
     stateCurrent: 'aberto',
   },
-  note: { eyebrow: (label: string) => `Nova nota para: ${label}`, placeholder: 'Escreva e envie para dentro do cérebro.', send: 'Enviar nota', field: 'Texto da nota' },
+  note: { eyebrow: (label: string) => `Nova nota para: ${label}`, placeholder: 'Escreva e envie para dentro do cérebro.', send: 'Enviar nota' },
   done: {
     heading: 'Sete regiões acesas.',
     body: 'Você olhou para sete coisas que pareciam naturais e perguntou de onde vêm. O jogo continua esse treino, sala por sala.',
@@ -95,23 +95,45 @@ export const UI = {
     again: 'Recomeçar a jornada',
     confirm: 'Apagar respostas e recomeçar',
   },
-  topbar: { home: 'Visão geral', theme: 'Trocar entre tema escuro e claro', journey: 'Abrir a jornada de sete dias' },
+  /** `theme` nomeia o tema que a chave liga (o estado vai em aria-pressed) */
+  topbar: { home: 'Visão geral', theme: 'Tema claro', journey: 'Abrir a jornada de sete dias' },
   close: 'Fechar',
+  /** botão que desarma um "apagar" antes da confirmação */
+  cancel: 'Cancelar',
+  /** avisos lidos por leitores de tela depois de cada envio (região invisível) */
+  live: {
+    answer: (d: number, label: string) => `Resposta do dia ${d} enviada ao cérebro, região ${label}.`,
+    move: (d: number) => `Gesto do dia ${d} registrado.`,
+    tonight: (d: number) => `Noite do dia ${d} guardada.`,
+    unlocked: (d: number) => `Dia ${d} liberado.`,
+    complete: 'Os sete dias foram respondidos.',
+    note: (label: string) => `Nota enviada ao cérebro, região ${label}.`,
+    restarted: 'Jornada recomeçada. Suas notas continuam guardadas.',
+    erased: 'Tudo foi apagado.',
+  },
   footer: {
-    privacy: 'Suas respostas ficam só neste navegador.',
+    privacy: 'Tudo o que você escreve fica guardado só neste navegador.',
     play: 'Jogar Pólis',
     about: 'Sobre',
     reset: 'Apagar tudo',
     resetConfirm: 'Apagar mesmo?',
     zoomIn: 'Entrar no cérebro',
     zoomOut: 'Sair do cérebro',
+    /** chave que para o giro do cérebro e a animação dos painéis (curtos nas telas estreitas) */
+    pause: 'Pausar movimento',
+    resume: 'Retomar movimento',
+    pauseShort: 'Pausar',
+    resumeShort: 'Retomar',
   },
   about: {
     heading: 'O que é este portal',
-    body: 'Mente Social acompanha o jogo Pólis, que ensina a introdução à Sociologia do 2º ano do ensino médio. Cada região do cérebro corresponde a uma área do jogo. A cada dia, por sete dias, você responde a uma pergunta, faz um gesto e anota algo à noite. Tudo o que você escreve fica guardado só neste navegador.',
-    hint: 'Arraste o cérebro para girar, use a rolagem ou a pinça para aproximar e toque numa região para mandar uma nota.',
+    body: 'Mente Social acompanha o jogo Pólis, que ensina a introdução à Sociologia do 2º ano do ensino médio. Cada região do cérebro corresponde a uma área do jogo. A cada dia, por sete dias, você responde a uma pergunta, faz um gesto e anota algo à noite.',
+    hint: 'Arraste o cérebro para girar, use a rolagem ou a pinça para aproximar e toque numa região para mandar uma nota. No teclado, as setas giram o cérebro, + e − aproximam, Tab passa pelas regiões e Enter abre a nota.',
   },
   canvasAlt: 'Cérebro tridimensional feito de fibras de luz. Sete regiões acendem em vermelho conforme você avança nos sete dias.',
+  /** o cérebro recebe as setas e o + e −: para leitores de tela, é uma aplicação com este nome de papel */
+  canvasRole: 'cérebro interativo',
+  canvasKeys: 'Setas giram, + e − aproximam, Tab percorre as regiões, Enter abre uma nota.',
   noWebgl: 'Este aparelho não conseguiu desenhar o cérebro em 3D. A jornada de sete dias funciona normalmente.',
 };
 

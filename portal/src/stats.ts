@@ -41,16 +41,21 @@ export function computeStats(s: PortalState, now: number): Stats {
   let firedToday = 0;
   let firedWeek = 0;
   let last: number | null = null;
+  let first = s.startedAt === null ? Infinity : Math.min(s.startedAt, now);
   for (const sig of s.signals) {
-    if (sig.at >= today) firedToday++;
-    if (sig.at >= weekAgo) firedWeek++;
-    if (last === null || sig.at > last) last = sig.at;
+    // um instante à frente do relógio (salvo com o relógio adiantado) conta como agora
+    const at = Math.min(sig.at, now);
+    if (at >= today) firedToday++;
+    if (at >= weekAgo) firedWeek++;
+    if (last === null || at > last) last = at;
+    if (at < first) first = at;
   }
   const counts = regionSignalCounts(s);
   let top: number | null = null;
   for (let i = 0; i < REGION_COUNT; i++) if (counts[i] > 0 && (top === null || counts[i] > counts[top])) top = i;
-  const first = s.signals.length ? Math.min(s.startedAt ?? Infinity, s.signals[0].at) : s.startedAt;
-  const spanDays = first === null ? 1 : Math.max(1, Math.floor((today - startOfDay(first)) / DAY_MS) + 1);
+  // um instante fora do alcance de Date dá NaN aqui: nesse caso conta como um dia só
+  const span = first === Infinity ? 1 : Math.floor((today - startOfDay(first)) / DAY_MS) + 1;
+  const spanDays = Number.isFinite(span) ? Math.max(1, span) : 1;
   return {
     firedToday,
     firedWeek,
@@ -80,7 +85,7 @@ export function dailyHistogram(s: PortalState, now: number, n: number): number[]
   const out = new Array<number>(n).fill(0);
   const today = startOfDay(now);
   for (const sig of s.signals) {
-    const idx = n - 1 - Math.floor((today - startOfDay(sig.at)) / DAY_MS);
+    const idx = n - 1 - Math.floor((today - startOfDay(Math.min(sig.at, now))) / DAY_MS);
     if (idx >= 0 && idx < n) out[idx]++;
   }
   return out;

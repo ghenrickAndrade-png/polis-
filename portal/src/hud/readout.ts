@@ -8,6 +8,8 @@ export class ReadoutPanel {
   private fills = new Map<string, HTMLElement>();
   private values = new Map<string, HTMLElement>();
   private last = new Map<string, string>();
+  /** fração de cada barra escrita por último (em décimos de milésimo) */
+  private lastFrac = new Map<string, number>();
 
   constructor(title: string, rows: ReadoutRow[]) {
     const list = h('dl', { class: 'readout-rows' });
@@ -27,7 +29,7 @@ export class ReadoutPanel {
       h('header', { class: 'panel-head' }, h('span', { class: 'panel-title', text: title })), list);
   }
 
-  /** `frac` 0..1 move a barra (se a linha tiver barra). */
+  /** `frac` 0..1 move a barra (se a linha tiver barra). Só escreve no DOM o que mudou. */
   set(key: string, text: string, frac?: number) {
     if (this.last.get(key) !== text) {
       this.last.set(key, text);
@@ -36,7 +38,11 @@ export class ReadoutPanel {
     }
     if (frac !== undefined) {
       const f = this.fills.get(key);
-      if (f) f.style.transform = `scaleX(${Math.max(0.004, Math.min(1, frac)).toFixed(4)})`;
+      const q = Math.round(Math.max(0.004, Math.min(1, frac)) * 10000);
+      if (f && this.lastFrac.get(key) !== q) {
+        this.lastFrac.set(key, q);
+        f.style.transform = `scaleX(${(q / 10000).toFixed(4)})`;
+      }
     }
   }
 }

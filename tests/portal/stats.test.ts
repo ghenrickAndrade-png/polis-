@@ -71,6 +71,31 @@ describe('portal/stats', () => {
     expect(dailyHistogram(s, NOW, 2)).toEqual([2, 2]);
   });
 
+  it('instantes fora do alcance de Date não viram NaN na média por dia', () => {
+    // estado montado à mão, sem passar por reviveState (que já descarta esses valores)
+    const huge: S.PortalState = { ...S.initialState(), startedAt: 9e15 };
+    expect(computeStats(huge, NOW).perDay).toBe(0);
+    const neg: S.PortalState = { ...S.initialState(), signals: [{ kind: 'note', day: 0, region: 2, text: 'x', at: -1e16 }] };
+    const st = computeStats(neg, NOW);
+    expect(Number.isFinite(st.perDay)).toBe(true);
+    expect(st.perDay).toBe(1);
+  });
+
+  it('sinais à frente do relógio (relógio atrasado) contam como agora', () => {
+    let s = S.sendStep(S.initialState(), 'answer', 1, 0, 'r', NOW + 3 * DAY);
+    s = S.sendStep(s, 'answer', 2, 1, 'r', NOW + 4 * DAY);
+    s = S.sendNote(s, 2, 'n', NOW - DAY);
+    const st = computeStats(s, NOW);
+    expect(st.signals).toBe(3);
+    expect(st.firedToday).toBe(2);
+    expect(st.firedWeek).toBe(3);
+    expect(st.lastPulseAt).toBe(NOW);
+    expect(formatAgo(st.lastPulseAt, NOW)).toBe('agora');
+    expect(st.perDay).toBeCloseTo(3 / 2, 5); // de ontem (a nota) até hoje
+    expect(computeStats(S.sendStep(S.initialState(), 'answer', 1, 0, 'r', NOW + 9 * DAY), NOW).perDay).toBe(1);
+    expect(dailyHistogram(s, NOW, 3)).toEqual([0, 1, 2]);
+  });
+
   it('formatAgo', () => {
     expect(formatAgo(null, NOW, '—')).toBe('—');
     expect(formatAgo(NOW - 5_000, NOW)).toBe('agora');
