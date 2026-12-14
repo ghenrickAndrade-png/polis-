@@ -47,7 +47,7 @@ npm run shots:portal   # screenshots do portal em shots/portal/ (precisa do buil
 
 - **Trocar textos ou tema do portal:** tudo está em `portal/src/content.ts` (marca, rótulos dos painéis e os sete dias).
 - **Cérebro:** `portal/src/brain/` gera as fibras por código (sem modelo 3D nem arquivos externos) e desenha com three.js; `contract.ts` é a interface que o resto do portal usa.
-- **Lógica pura e testada:** `portal/src/state.ts` (jornada, notas) e `portal/src/stats.ts` (números dos painéis), com testes em `tests/portal/`.
+- **Lógica pura e testada:** `portal/src/state.ts` (jornada, notas), `stats.ts` (números dos painéis), `storage.ts` (gravação entre abas), `layout.ts` (arranjo da tela), `gesture.ts` (toque × arrasto) e `labelLayout.ts` (quanto de cada rótulo aparece dentro do cérebro), com testes em `tests/portal/`.
 
 ## Estrutura
 

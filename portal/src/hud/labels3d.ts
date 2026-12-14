@@ -33,8 +33,12 @@ interface Item {
   /** quanto o ponto da âncora está à vista (0 a 1) e o que ficou escrito em `--l3-dot` */
   dotT: number;
   dotOp: string;
-  /** tamanhos medidos pelo ResizeObserver (px): nome, contador, notas */
+  /** tamanhos medidos (px) do nome e do contador: na troca de dados (`setData`) e pelo ResizeObserver */
   nameW: number; nameH: number; countW: number; countH: number;
+  /** o texto escrito por último: `setData` só reescreve (e mede) o rótulo que mudou */
+  nameText: string;
+  countText: string;
+  notesText: readonly string[];
 }
 
 /** `v` anda até `target` no máximo `step`. */
@@ -77,8 +81,9 @@ function paintDot(root: HTMLElement, t: number, last: string): string {
  *
  * Dentro do cérebro nenhum texto cai sobre outro nem fica meio sob o vidro do HUD: quem não cabe perde as notas
  * e, se ainda não couber, fica só com o ponto (sem texto e sem toque). Quem decide é `placeLabels`
- * (labelLayout.ts); os tamanhos vêm do ResizeObserver, então o quadro não lê o layout, e o texto esmaece escrito
- * no próprio quadro, sem transição do CSS (que recalcularia o estilo fora dele).
+ * (labelLayout.ts); os tamanhos são medidos quando os dados mudam (`setData`) e, com as fontes e a janela, vêm do
+ * ResizeObserver, então o quadro não lê o layout, e o texto esmaece escrito no próprio quadro, sem transição do
+ * CSS (que recalcularia o estilo fora dele).
  */
 export class Labels3D {
   readonly el: HTMLElement;
@@ -117,7 +122,7 @@ export class Labels3D {
       // o foco chegou sem anel e a pessoa usou o teclado nele (o anel aparece): passa a valer como foco do teclado
       root.addEventListener('keyup', () => { if (this.focused !== i && document.activeElement === root && root.matches(':focus-visible')) this.setFocused(i); });
       root.addEventListener('blur', () => { if (this.focused === i) this.setFocused(null); });
-      this.items.push({ root, name, count, notes, head: [name, count], lines: [notes], hidden: true, level: FULL, headT: 1, notesT: 1, headOp: '', notesOp: '', dotT: 1, dotOp: '', nameW: 0, nameH: 0, countW: 0, countH: 0 });
+      this.items.push({ root, name, count, notes, head: [name, count], lines: [notes], hidden: true, level: FULL, headT: 1, notesT: 1, headOp: '', notesOp: '', dotT: 1, dotOp: '', nameW: 0, nameH: 0, countW: 0, countH: 0, nameText: '', countText: '', notesText: [] });
       this.inputs.push({ shown: false, x: 0, y: 0, vx: 0, vy: 0, depth: 1, headW: 0, headH: 0, notesW: 0, notesH: 0 });
       for (const e of [name, count, notes]) ro?.observe(e);
     }
@@ -130,7 +135,15 @@ export class Labels3D {
     this.onFocus(i);
   }
 
-  /** Tamanhos novos do nome, do contador ou das notas (fonte carregada, dados novos, notas escondidas no celular). */
+  /** Nome e contador juntos (o botão), dos tamanhos de cada um. */
+  private headSize(i: number) {
+    const it = this.items[i];
+    const inp = this.inputs[i];
+    inp.headW = Math.max(it.nameW, it.countW);
+    inp.headH = it.nameH + HEAD_GAP + it.countH;
+  }
+
+  /** Tamanhos novos do nome, do contador ou das notas (fonte carregada, notas escondidas no celular). */
   private measured(entries: ResizeObserverEntry[]) {
     for (const e of entries) {
       const box = e.borderBoxSize?.[0];
@@ -143,22 +156,51 @@ export class Labels3D {
         else if (e.target === it.count) { it.countW = w; it.countH = hh; }
         else if (e.target === it.notes) { inp.notesW = w; inp.notesH = hh; }
         else continue;
-        inp.headW = Math.max(it.nameW, it.countW);
-        inp.headH = it.nameH + HEAD_GAP + it.countH;
+        this.headSize(i);
         break;
       }
     }
   }
 
+  /**
+   * Dados novos. Só o rótulo cujo texto mudou é reescrito, e é medido na hora: o arranjo do quadro seguinte já usa os
+   * tamanhos novos. Pelo ResizeObserver eles só chegariam depois do layout desse quadro, que pintaria o texto novo (as
+   * notas mais longas que outra aba gravou, a nota enviada agora) no degrau de antes: por cima dos outros rótulos, sob
+   * o vidro ou fora da janela. É uma leitura do layout por troca de dados, nunca por quadro (o `applyStats` de 20 s
+   * traz os mesmos textos: nada é escrito nem medido); o ResizeObserver continua com as fontes e a janela. E o que
+   * não cabe mais no texto novo some na hora, sem esmaecer (`changed` no arranjo).
+   */
   setData(data: RegionLabelData[]) {
+    const changed: number[] = [];
     data.forEach((d, i) => {
       const it = this.items[i];
       if (!it) return;
-      it.name.textContent = d.name;
-      it.count.textContent = d.count;
-      it.root.setAttribute('aria-label', `${d.name}: ${Number(d.count)} sinais`);
-      it.notes.replaceChildren(...d.notes.map((t) => h('i', { text: t })));
+      const sameNotes = d.notes.length === it.notesText.length && d.notes.every((t, k) => t === it.notesText[k]);
+      const sameHead = d.name === it.nameText && d.count === it.countText;
+      if (sameHead && sameNotes) return;
+      if (d.name !== it.nameText) it.name.textContent = d.name;
+      if (d.count !== it.countText) it.count.textContent = d.count;
+      if (!sameHead) it.root.setAttribute('aria-label', `${d.name}: ${Number(d.count)} sinais`);
+      if (!sameNotes) it.notes.replaceChildren(...d.notes.map((t) => h('i', { text: t })));
+      it.nameText = d.name;
+      it.countText = d.count;
+      it.notesText = d.notes.slice();
+      changed.push(i);
     });
+    // primeiro as escritas de todos, depois as leituras: um layout só. As notas escondidas pelo CSS (no celular) medem
+    // 0 × 0, como o ResizeObserver as vê; o deslocamento do rótulo (translate3d) não muda a largura nem a altura
+    for (const i of changed) {
+      const it = this.items[i];
+      const inp = this.inputs[i];
+      const n = it.name.getBoundingClientRect();
+      const c = it.count.getBoundingClientRect();
+      const ns = it.notes.getBoundingClientRect();
+      it.nameW = n.width; it.nameH = n.height;
+      it.countW = c.width; it.countH = c.height;
+      inp.notesW = ns.width; inp.notesH = ns.height;
+      this.headSize(i);
+      inp.changed = true;
+    }
   }
 
   /**
@@ -215,6 +257,8 @@ export class Labels3D {
     for (let i = 0; i < this.items.length; i++) {
       const it = this.items[i];
       const inp = this.inputs[i];
+      // o texto novo (setData) já entrou no arranjo
+      inp.changed = false;
       const level = this.states[i].level;
       if (level !== it.level) {
         // degraus: sem as notas, ou só o ponto (o texto que sai já não pega o toque)
@@ -228,8 +272,9 @@ export class Labels3D {
       }
       // o texto que entra ou sai esmaece aqui, no quadro (uma transição do CSS recalcularia o estilo fora dele).
       // Quem reaparece entra já no degrau que cabe: um texto que sobra não esmaece à vista por cima dos outros. O texto
-      // que o arranjo manda sumir na hora (já encostava em outro texto ou no vidro) não esmaece: some já
-      const fade = it.hidden ? 1 : step;
+      // que o arranjo manda sumir na hora (já encostava em outro texto ou no vidro) não esmaece: some já. O rótulo que
+      // ganha o foco do teclado aparece inteiro na hora, junto com o anel (os outros já lhe dão o lugar na hora)
+      const fade = it.hidden || i === this.focused ? 1 : step;
       it.hidden = false;
       const vis = shownLevel(this.states[i], this.clock);
       it.headT = vis < HEAD ? 0 : approach(it.headT, level >= HEAD ? 1 : 0, fade);

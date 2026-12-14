@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOT, FULL, HEAD, LABEL_TUNING, labelBoxes, pinInside, placeLabels, shownLevel, topLevel, type LabelInput, type LabelState, type Level, type PlaceOptions } from '../../portal/src/labelLayout';
+import { DOT, FULL, HEAD, LABEL_TUNING, focusBox, labelBoxes, pinInside, placeLabels, shownLevel, topLevel, type LabelInput, type LabelState, type Level, type PlaceOptions } from '../../portal/src/labelLayout';
 import type { Box } from '../../portal/src/layout';
 import { mulberry32 } from '../../portal/src/rng';
 
@@ -48,6 +48,32 @@ describe('portal/labelLayout: prioridade', () => {
     const a = label(100, 100, { depth: 0.6 });
     const b = label(110, 110, { depth: 0.2 });
     expect(levels(placeLabels([a, b], [undefined, undefined], opts()))).toEqual([DOT, FULL]);
+  });
+
+  it('o rótulo com o foco ocupa o botão todo, com o anel: o texto de outro não fica no canto entre o nome e as notas', () => {
+    // A: nome e contador de 45 × 26 px e notas mais largas, de 160 × 30 px. Sem o foco são duas caixas; com o foco as
+    // notas entram no botão, que vai de 609 a 769 e de 194 a 255, e o anel sai 4 px em volta (o ponto fica dentro)
+    const a = label(600, 200, { headW: 45, headH: 26, notesW: 160, notesH: 30 });
+    expect(labelBoxes(a, FULL)).toEqual([{ left: 597, top: 194, right: 654, bottom: 220 }, { left: 609, top: 225, right: 769, bottom: 255 }]);
+    expect(focusBox(a)).toEqual({ left: 597, top: 190, right: 773, bottom: 259 });
+    // sem notas, o vão delas ainda fica no botão com o foco
+    expect(focusBox({ ...a, notesW: 0, notesH: 0 }).bottom).toBe(194 + 26 + T.notesGap + T.ring);
+    // B, atrás e sem notas: o nome e o contador à direita do nome de A e acima das notas, longe das duas caixas dele
+    const b = label(680, 196, { headW: 50, headH: 26, notesW: 0, notesH: 0, depth: 0.6 });
+    const [bHead] = labelBoxes(b, HEAD);
+    for (const c of labelBoxes(a, FULL)) expect(overlaps(bHead, c, T.gap)).toBe(false);
+    expect(overlaps(bHead, focusBox(a))).toBe(true);
+    // sem o foco em A, B cabe ali; com o foco, B fica só com o ponto, que (dentro do anel) não é desenhado
+    expect(levels(placeLabels([a, b], [st(FULL), st(HEAD)], opts()))).toEqual([FULL, HEAD]);
+    expect(placeLabels([a, b], [st(FULL), st(HEAD)], opts({ focused: 0 }))).toMatchObject([{ level: FULL }, { level: DOT, from: DOT, covered: true }]);
+    // o texto de B que ainda esmaece ali some na hora quando o foco chega em A (sem o foco, continua esmaecendo)
+    const fadingB: LabelState = { shown: true, level: DOT, since: 9.95, from: HEAD, free: NaN, covered: false, coveredSince: NaN };
+    expect(placeLabels([a, b], [st(FULL), fadingB], opts())[1]).toMatchObject({ level: DOT, from: HEAD });
+    expect(placeLabels([a, b], [st(FULL), fadingB], opts({ focused: 0 }))[1]).toMatchObject({ level: DOT, from: DOT, covered: true });
+    // só com o ponto (o vidro pega o texto de B): desenhado sem o foco em A, escondido com ele
+    const glass: Box = { left: 700, top: 150, right: 800, bottom: 205 };
+    expect(placeLabels([a, b], [st(FULL), st(DOT)], opts({ obstacles: [glass] }))).toMatchObject([{ level: FULL }, { level: DOT, covered: false }]);
+    expect(placeLabels([a, b], [st(FULL), st(DOT)], opts({ obstacles: [glass], focused: 0 }))).toMatchObject([{ level: FULL }, { level: DOT, covered: true }]);
   });
 
   it('o rótulo com o foco fica inteiro dentro da janela, com o anel: na âncora se cabe, senão encostado na borda', () => {
@@ -127,6 +153,29 @@ describe('portal/labelLayout: degraus', () => {
     expect(placeLabels([b], [st(FULL)], opts({ obstacles: [card], glass: [] }))[0]).toMatchObject({ level: DOT, from: FULL });
     // o rótulo com o foco fica por cima do vidro
     expect(placeLabels([b], [st(FULL)], opts({ obstacles: [card], focused: 0 }))[0]).toMatchObject({ level: FULL, from: FULL });
+  });
+
+  it('dados novos: o texto que acabou de mudar e não cabe mais some na hora, sem esmaecer (nem fora da janela)', () => {
+    // A inteiro, com as notas (709..859) longe da borda da direita (1000)
+    const a = label(700, 100);
+    expect(placeLabels([a], [st(FULL)], opts())[0]).toMatchObject({ level: FULL, from: FULL });
+    // outra aba grava notas mais longas, que passariam da borda (709..1029): A perde as notas
+    const grown: LabelInput = { ...a, notesW: 320 };
+    // sem a troca marcada (o movimento levou o texto que estava à vista até a borda), as notas esmaecem
+    expect(placeLabels([grown], [st(FULL)], opts())[0]).toMatchObject({ level: HEAD, from: FULL });
+    // o texto novo nunca esteve à vista ali: some na hora, nem por um quadro fora da janela
+    const s = placeLabels([{ ...grown, changed: true }], [st(FULL)], opts())[0];
+    expect(s).toMatchObject({ level: HEAD, since: 10, from: HEAD });
+    expect(shownLevel(s, 10)).toBe(HEAD);
+    // as notas que ainda esmaeciam (A desceu há 0,05 s) agora são as novas: também somem na hora, sem mexer no degrau
+    const fading: LabelState = { shown: true, level: HEAD, since: 9.95, from: FULL, free: NaN, covered: false, coveredSince: NaN };
+    expect(placeLabels([{ ...grown, changed: true }], [fading], opts())[0]).toMatchObject({ level: HEAD, since: 9.95, from: HEAD });
+    expect(placeLabels([grown], [fading], opts())[0]).toMatchObject({ level: HEAD, since: 9.95, from: FULL });
+    // o texto novo que cabe fica no degrau em que estava, sem esmaecer nada
+    expect(placeLabels([{ ...a, notesW: 200, changed: true }], [st(FULL)], opts())[0]).toMatchObject({ level: FULL, since: 0, from: FULL });
+    // B, de trás, com o nome sob as notas novas de A: some na hora (o texto já encosta no de A), e o ponto não é desenhado
+    const b = label(780, 140, { depth: 0.8, notesW: 0, notesH: 0 });
+    expect(placeLabels([{ ...a, notesW: 200, changed: true }, b], [st(FULL), st(HEAD)], opts())).toMatchObject([{ level: FULL }, { level: DOT, from: DOT, covered: true }]);
   });
 
   it('nas telas estreitas (sem notas) os degraus são nome + contador e o ponto', () => {
@@ -386,50 +435,100 @@ describe('portal/labelLayout: propriedades em cenas sorteadas', () => {
     return { labels, obstacles, glass, focused: pick(), highlight: pick(), prev };
   }
 
-  it('nenhum texto à vista, firme ou ainda esmaecendo, cai sobre outro nem sobre o vidro; o firme nem sai da janela (só o foco pode); nenhum ponto desenhado cai sobre texto', () => {
+  /**
+   * As regras de um quadro: nenhum texto à vista, firme ou ainda esmaecendo, cai sobre outro, no botão com o anel do
+   * rótulo com o foco nem sobre o vidro; o firme nem sai da janela (só o foco pode); nenhum ponto desenhado cai sobre
+   * texto ou no anel. Soma em `seen` o texto esmaecendo à vista, os pontos à vista e os escondidos sob texto.
+   */
+  function checkFrame(sc: ReturnType<typeof scene>, state: LabelState[], now: number, seenCount: { fading: number; dots: number; covered: number }) {
+    const glass = sc.glass ?? sc.obstacles;
+    // o texto firme (o degrau) e o texto à vista (com o que ainda esmaece); o rótulo com o foco ocupa o botão todo,
+    // com as notas dentro e o anel em volta
+    const firm = sc.labels.map((l, i) => (l.shown ? labelBoxes(l, state[i].level) : []));
+    const seen = sc.labels.map((l, i) => (!l.shown ? [] : i === sc.focused ? [focusBox(l)] : labelBoxes(l, Math.min(shownLevel(state[i], now), topLevel(l)) as Level)));
+    for (let i = 0; i < 7; i++) {
+      if (!sc.labels[i].shown) { expect(state[i]).toMatchObject({ level: FULL, covered: false }); continue; }
+      if (i === sc.focused) { expect(state[i]).toMatchObject({ level: sc.labels[i].notesW > 0 ? FULL : HEAD, covered: false }); continue; }
+      if (seen[i].length > firm[i].length) seenCount.fading++;
+      // o ponto: com texto à vista ele está na caixa do botão; só com ele, ou fica longe do texto dos outros (o
+      // fundo macio do texto) ou não é desenhado, escondido desde um instante já passado
+      const l = sc.labels[i];
+      const dot: Box = { left: l.x - T.dot, top: l.y - T.dot, right: l.x + T.dot, bottom: l.y + T.dot };
+      const near = seen.some((bs, j) => j !== i && bs.some((c) => overlaps(dot, c, T.dotGap - 1e-9)));
+      if (seen[i].length > 0) expect(state[i]).toMatchObject({ covered: false, coveredSince: NaN });
+      else if (state[i].covered) { seenCount.covered++; expect(state[i].coveredSince).toBeLessThanOrEqual(now); }
+      else { seenCount.dots++; expect(near).toBe(false); expect(state[i].coveredSince).toBeNaN(); }
+      for (const b of seen[i]) {
+        for (let j = 0; j < 7; j++) if (j !== i) for (const c of seen[j]) expect(overlaps(b, c, T.gap - 1e-9)).toBe(false);
+        for (const g of glass) expect(overlaps(b, g)).toBe(false);
+      }
+      for (const b of firm[i]) {
+        for (const ob of sc.obstacles) expect(overlaps(b, ob, T.gap - 1e-9)).toBe(false);
+        expect(b.left >= VIEW.left + T.gap && b.right <= VIEW.right - T.gap && b.top >= VIEW.top + T.gap && b.bottom <= VIEW.bottom - T.gap).toBe(true);
+      }
+    }
+  }
+
+  it('nenhum texto à vista, firme ou ainda esmaecendo, cai sobre outro, no botão com o anel do rótulo com o foco nem sobre o vidro; o firme nem sai da janela (só o foco pode); nenhum ponto desenhado cai sobre texto ou no anel', () => {
     const rnd = mulberry32(20261214);
-    let fadingSeen = 0;
-    let dotsSeen = 0;
-    let coveredSeen = 0;
+    const seen = { fading: 0, dots: 0, covered: 0 };
     for (let s = 0; s < 400; s++) {
       const sc = scene(rnd);
-      const glass = sc.glass ?? sc.obstacles;
       let state = sc.prev as LabelState[];
       // alguns quadros com movimento: o arranjo vale a cada um deles
       for (let f = 0; f < 9; f++) {
         const now = 10 + f / 30;
         state = placeLabels(sc.labels, state, { now, focused: sc.focused, highlight: sc.highlight, obstacles: sc.obstacles, glass: sc.glass, bounds: VIEW });
-        // o texto firme (o degrau) e o texto à vista (com o que ainda esmaece)
-        const firm = sc.labels.map((l, i) => (l.shown ? labelBoxes(l, state[i].level) : []));
-        const seen = sc.labels.map((l, i) => (l.shown ? labelBoxes(l, Math.min(shownLevel(state[i], now), topLevel(l)) as Level) : []));
-        for (let i = 0; i < 7; i++) {
-          if (!sc.labels[i].shown) { expect(state[i]).toMatchObject({ level: FULL, covered: false }); continue; }
-          if (i === sc.focused) { expect(state[i]).toMatchObject({ level: sc.labels[i].notesW > 0 ? FULL : HEAD, covered: false }); continue; }
-          if (seen[i].length > firm[i].length) fadingSeen++;
-          // o ponto: com texto à vista ele está na caixa do botão; só com ele, ou fica longe do texto dos outros (o
-          // fundo macio do texto) ou não é desenhado, escondido desde um instante já passado
-          const l = sc.labels[i];
-          const dot: Box = { left: l.x - T.dot, top: l.y - T.dot, right: l.x + T.dot, bottom: l.y + T.dot };
-          const near = seen.some((bs, j) => j !== i && bs.some((c) => overlaps(dot, c, T.dotGap - 1e-9)));
-          if (seen[i].length > 0) expect(state[i]).toMatchObject({ covered: false, coveredSince: NaN });
-          else if (state[i].covered) { coveredSeen++; expect(state[i].coveredSince).toBeLessThanOrEqual(now); }
-          else { dotsSeen++; expect(near).toBe(false); expect(state[i].coveredSince).toBeNaN(); }
-          for (const b of seen[i]) {
-            for (let j = 0; j < 7; j++) if (j !== i) for (const c of seen[j]) expect(overlaps(b, c, T.gap - 1e-9)).toBe(false);
-            for (const g of glass) expect(overlaps(b, g)).toBe(false);
-          }
-          for (const b of firm[i]) {
-            for (const ob of sc.obstacles) expect(overlaps(b, ob, T.gap - 1e-9)).toBe(false);
-            expect(b.left >= VIEW.left + T.gap && b.right <= VIEW.right - T.gap && b.top >= VIEW.top + T.gap && b.bottom <= VIEW.bottom - T.gap).toBe(true);
-          }
-        }
+        checkFrame(sc, state, now, seen);
         for (const l of sc.labels) { l.x += l.vx / 30; l.y += l.vy / 30; }
       }
     }
     // as cenas têm de fato texto esmaecendo à vista, pontos à vista e pontos escondidos sob texto
-    expect(fadingSeen).toBeGreaterThan(200);
-    expect(dotsSeen).toBeGreaterThan(200);
-    expect(coveredSeen).toBeGreaterThan(50);
+    expect(seen.fading).toBeGreaterThan(200);
+    expect(seen.dots).toBeGreaterThan(200);
+    expect(seen.covered).toBeGreaterThan(50);
+  });
+
+  it('dados novos no meio do movimento (os tamanhos mudam de um quadro para o outro): as mesmas regras valem, e o texto que mudou não esmaece onde não cabe', () => {
+    const rnd = mulberry32(14122026);
+    const seen = { fading: 0, dots: 0, covered: 0 };
+    let changed = 0;
+    let dropped = 0;
+    for (let s = 0; s < 300; s++) {
+      const sc = scene(rnd);
+      let state = sc.prev as LabelState[];
+      for (let f = 0; f < 9; f++) {
+        const now = 10 + f / 30;
+        // no terceiro quadro chegam dados novos para alguns rótulos: notas mais longas, mais curtas ou nenhuma
+        if (f === 2) {
+          for (const l of sc.labels) {
+            if (rnd() >= 0.6) continue;
+            const notes = rnd() < 0.8;
+            l.headW = 40 + rnd() * 50;
+            l.notesW = notes ? 90 + rnd() * 250 : 0;
+            l.notesH = notes ? 14 + rnd() * 30 : 0;
+            l.changed = true;
+          }
+        }
+        const prev = state;
+        state = placeLabels(sc.labels, prev, { now, focused: sc.focused, highlight: sc.highlight, obstacles: sc.obstacles, glass: sc.glass, bounds: VIEW });
+        checkFrame(sc, state, now, seen);
+        sc.labels.forEach((l, i) => {
+          if (!l.changed || !l.shown) return;
+          changed++;
+          // nada do texto novo esmaece: à vista fica só o degrau firme, que cabe (dentro da janela, longe do vidro e
+          // do texto dos outros, pelo `checkFrame`)
+          expect(shownLevel(state[i], now)).toBe(state[i].level);
+          const p = prev[i];
+          if (p && p.shown && state[i].level < Math.min(shownLevel(p, now), topLevel(l))) dropped++;
+        });
+        for (const l of sc.labels) { l.changed = false; l.x += l.vx / 30; l.y += l.vy / 30; }
+      }
+    }
+    // as cenas têm de fato rótulos que mudam e, entre eles, texto novo que não cabe mais
+    expect(changed).toBeGreaterThan(500);
+    expect(dropped).toBeGreaterThan(50);
+    expect(seen.fading).toBeGreaterThan(100);
   });
 
   it('girando sem parar, nenhum rótulo volta atrás em menos de 0,4 s, o ponto escondido não volta antes do tempo mínimo e as trocas são raras', () => {

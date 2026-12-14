@@ -6,7 +6,9 @@
  * da âncora (texto escondido e sem toque). A cada quadro os rótulos entram em ordem de prioridade: o que tem o
  * foco do teclado (sempre inteiro, por cima do vidro e dentro da janela: `pinInside`), o da região em destaque no
  * cérebro e, depois, do mais perto para o mais longe. Cada um fica no maior degrau em que não encosta nos que
- * entraram antes, no vidro nem na borda da janela.
+ * entraram antes, no vidro nem na borda da janela. O que tem o foco ocupa o botão todo, com o anel em volta
+ * (`focusBox`): com o foco as notas entram no botão, e o canto vazio entre o nome e as notas mais largas também é
+ * dele (o anel passa ali, e o toque ali abre a nota dele).
  *
  * Para não piscar com o cérebro girando: descer é na hora, já um pouco antes do toque (olhando o movimento pelo
  * tempo do esmaecer); subir pede folga em volta da caixa maior, contando o movimento dos próximos instantes, por
@@ -21,7 +23,8 @@
  * tem a vez e encontra o texto de um rótulo de trás no caminho primeiro o tira dali (o de trás desce e esmaece)
  * e só então sobe, sem os dois textos se cruzarem à vista. Mas o texto que esmaece e já encosta em texto à vista ou
  * no vidro de agora (o movimento que a previsão não pegou, um cartão que abre de uma vez, o foco do teclado que
- * chega) some na hora, sem esmaecer.
+ * chega) some na hora, sem esmaecer. O texto que acabou de mudar (dados novos: `changed`) e não cabe mais também
+ * some na hora: o texto novo nunca esteve à vista ali, e esmaecer seria mostrá-lo onde ele não cabe.
  *
  * O ponto de quem ficou só com ele não ocupa lugar: o texto dos outros pode passar por cima. Ali o ponto não é
  * desenhado (`covered`), como se estivesse por baixo do texto; cada rótulo é pintado por cima dos de antes no DOM,
@@ -52,6 +55,11 @@ export interface LabelInput {
   /** linhas de nota, logo abaixo; 0 × 0 sem notas (ou escondidas pelo CSS, como no celular) */
   notesW: number;
   notesH: number;
+  /**
+   * o texto mudou desde o quadro anterior (dados novos, já com os tamanhos novos): o que não cabe mais some na hora,
+   * sem esmaecer, e o que ainda esmaecia também (agora é o texto novo, que nunca esteve à vista ali)
+   */
+  changed?: boolean;
 }
 
 export interface LabelState {
@@ -75,7 +83,7 @@ export interface LabelState {
 export interface PlaceOptions {
   /** relógio, em segundos */
   now: number;
-  /** rótulo com o foco do teclado: sempre inteiro, ganha de todos e ignora o vidro */
+  /** rótulo com o foco do teclado: sempre inteiro, ganha de todos, ignora o vidro e ocupa o botão todo com o anel (`focusBox`) */
   focused: number | null;
   /** região em destaque no cérebro neste quadro: vem logo depois do foco */
   highlight: number | null;
@@ -118,6 +126,8 @@ export const LABEL_TUNING = {
   incumbency: 0.03,
   /** velocidade máxima considerada (px/s): um salto da câmera não vira uma previsão sem fim */
   maxSpeed: 900,
+  /** o anel de foco em volta do botão (o `:focus-visible` do CSS: contorno de 2 px a 2 px dele) */
+  ring: 4,
   /** distância do rótulo com o foco à borda da janela: o anel de foco sai 4 px do botão */
   edge: 6,
 };
@@ -132,6 +142,23 @@ export function labelBoxes(l: LabelInput, level: Level, t: LabelTuning = LABEL_T
   if (level === HEAD || l.notesW <= 0 || l.notesH <= 0) return [head];
   const nt = top + l.headH + t.notesGap;
   return [head, { left, top: nt, right: left + l.notesW, bottom: nt + l.notesH }];
+}
+
+/**
+ * Caixa do rótulo com o foco do teclado: com o foco as notas entram no botão (o vão delas conta mesmo sem nenhuma),
+ * que vira um retângulo só, do nome às notas e da largura da maior parte; o anel de foco sai `ring` px em volta dele, e
+ * o ponto da âncora fica junto. Tudo isso é dele: o texto de outro rótulo ali cairia no anel, e o toque nele abriria
+ * a nota do rótulo com o foco (o botão fica por cima). Nas telas estreitas, sem notas, sobra embaixo só o vão delas.
+ */
+export function focusBox(l: LabelInput, t: LabelTuning = LABEL_TUNING): Box {
+  const left = l.x + t.dx;
+  const top = l.y + t.dy;
+  return {
+    left: Math.min(left - t.ring, l.x - t.dot),
+    top: Math.min(top - t.ring, l.y - t.dot),
+    right: left + Math.max(l.headW, l.notesW) + t.ring,
+    bottom: Math.max(top + l.headH + t.notesGap + l.notesH + t.ring, l.y + t.dot),
+  };
 }
 
 /** Maior degrau que o rótulo tem: sem notas, nome e contador já são o rótulo inteiro. */
@@ -182,7 +209,8 @@ function sweptInside(a: Box, dx: number, dy: number, b: Box, pad: number): boole
  * Decide o degrau de cada rótulo neste quadro. Pura e determinística: depende só das entradas, dos estados do
  * quadro anterior (`prev`, mesmo índice) e do relógio. Rótulos fora da tela voltam ao degrau inteiro (o estado
  * de quando não há arranjo), e quando reaparecem começam do maior degrau com a folga de subir, sem cobrir texto à
- * vista. O texto que ainda esmaece está em `from` (`shownLevel`); quando ele tem de sumir na hora, `from` baixa.
+ * vista. O texto que ainda esmaece está em `from` (`shownLevel`); quando ele tem de sumir na hora (ou acabou de
+ * mudar: `changed`), `from` baixa.
  * `covered`: o ponto de quem só mostra o ponto está sob o texto de outro rótulo e não é desenhado.
  */
 export function placeLabels(labels: readonly LabelInput[], prev: readonly (LabelState | undefined)[], o: PlaceOptions, t: LabelTuning = LABEL_TUNING): LabelState[] {
@@ -252,7 +280,7 @@ export function placeLabels(labels: readonly LabelInput[], prev: readonly (Label
   const push = (boxes: readonly Box[], from: number, vx: number, vy: number, soft: boolean, to: Placed[] = placed) => {
     for (let k = from; k < boxes.length; k++) to.push({ left: boxes[k].left, top: boxes[k].top, right: boxes[k].right, bottom: boxes[k].bottom, vx, vy, soft });
   };
-  /** o texto firme de cada rótulo neste quadro (as caixas do degrau dele) */
+  /** o texto firme de cada rótulo neste quadro (as caixas do degrau dele; o do foco, o botão todo com o anel) */
   const firm: Box[][] = new Array(n);
   for (let at = 0; at < order.length; at++) {
     const i = order[at];
@@ -308,12 +336,22 @@ export function placeLabels(labels: readonly LabelInput[], prev: readonly (Label
     const nextFree = level < max && fits((level + 1) as Level, t.aheadUp, t.gap + t.clear, true);
     const same = !!p && p.shown && p.level === level;
     const free = !nextFree ? NaN : same && !Number.isNaN(p.free) ? p.free : o.now;
+    // o texto que sai esmaece; o que acabou de mudar, não: some na hora
+    let from: Level = same ? p.from : p && p.shown ? Math.min(shownLevel(p, o.now, t), max) as Level : level;
+    if (l.changed && from > level) from = level;
     // (`covered` sai no fim, com o texto de todos já posto)
-    const s = same && Object.is(p.free, free) ? p : {
-      shown: true, level, since: same ? p.since : o.now, from: same ? p.from : p && p.shown ? Math.min(shownLevel(p, o.now, t), max) as Level : level, free,
+    const s = same && Object.is(p.free, free) && p.from === from ? p : {
+      shown: true, level, since: same ? p.since : o.now, from, free,
       covered: same ? p.covered : false, coveredSince: same ? p.coveredSince : NaN,
     };
     out[i] = s;
+    // o que tem o foco ocupa o botão todo, com o anel (`focusBox`): o canto entre o nome e as notas é dele. Está sempre
+    // no degrau de cima, sem nada a reservar nem texto esmaecendo
+    if (focused) {
+      firm[i] = [focusBox(l, t)];
+      push(firm[i], 0, vx, vy, false);
+      continue;
+    }
     // o degrau de cima: tomado (os de trás saem dele agora) ou, se já tem folga e só espera, reservado (não sobem nele)
     const reserve = !claim && nextFree;
     const mine = labelBoxes(l, level, t);
