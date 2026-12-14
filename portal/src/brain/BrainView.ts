@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { REGION, REGION_COUNT, THEME_BG } from './contract';
 import type { BrainCamera, BrainFraming, BrainViewApi, BrainViewOptions, RegionScreen, Theme } from './contract';
 import {
-  generateBrain, regionAt, sdCerebellum, sdCerebrum, sdStem,
+  generateBrain, regionAt, sdCerebellum, sdCerebrum, sdStem, PULSE_TRACT,
   R_CENTRAL, R_CEREBELLUM, R_FRONTAL, R_LIMBIC, R_OCCIPITAL, R_PARIETAL, R_TEMPORAL,
 } from './gen';
 import type { BrainGeometry } from './gen';
@@ -33,15 +33,47 @@ void REGION_GUARD;
 const FOV = 30;               // vertical field of view, degrees (long lens, like the reference)
 const REF_DIST = 5.42;        // camera distance at zoom 1: brain incl. stem spans ~60% of the viewport height
 const TARGET_Y = -0.208;      // look-at height: puts the visual mass slightly above the viewport centre
-const LIT_FRAC = 0.2;         // share of a region's fibres that turn red at level 1 (the brain stays mostly grey)
-const ACTIVE_FRAC = 0.9;      // share that turns red when the region is the active one
+const LIT_FRAC = 0.18;        // share of a region's fibres that turn red at level 1 (the brain stays mostly grey)
+/**
+ * share that turns red when the region is the active one (white fibres stay woven in). Per region, so an active
+ * region reads about equally red whatever its size: the narrow CENTRAL strip and the TEMPORAL lobes own far fewer
+ * fibres than FRONTAL (ref_004 / ref_009 show a dense red crown for CENTRAL, ref_021 a strongly red temporal band).
+ */
+const ACTIVE_FRAC: readonly number[] = [0.66, 0.9, 0.7, 0.72, 0.95, 0.7, 0.7];
+const RED_DEPTH_FLOOR = 0.3;  // far-side red keeps this much of its weight (grey fades to 0.17): ref_008 from inside
+/**
+ * light theme: red ink weight of the deep interior tracts (ref_005's crimson haze behind the frosted panel). Cortical
+ * red stays a light pencil at normal zoom (the silhouette and its rim read grey) and takes the heavier ink once the
+ * camera is inside the fibres.
+ */
+const LIGHT_RED_TRACT = 1.9;
+const LIGHT_RED_TRACT_WIDTH = 0.45; // extra core width of deep red tracts in the light theme
+const LIGHT_WASH_R = 5, LIGHT_WASH_A = 0.15; // light theme: soft crimson ink wash around deep red tracts (px, alpha)
+/**
+ * dark theme: while any region is lit or active the grey recedes by this share (red light carries the view, like the
+ * refs' dim grey around crimson pathways); the neutral brain is unchanged
+ */
+const FOCUS_DIM = 0.55;
+const FOCUS_DIM_ROWS = 0.35;  // the scan rows recede less (the base block keeps its width and its fading stem)
+const LIT_RED_GAIN = 1.2;     // dark theme: alpha gain of the red light of lit, non-active regions (active: 1.45)
+const DEEP_RED_GAIN = 1.3;    // dark theme: deep interior red tracts read a little stronger (crimson behind the cortex)
+/**
+ * dark theme: share of red that red tracts lose where they cross the top of the corpus callosum. Callosal arcs and
+ * the cingulum meet there, and seen from behind or the front their additive red light stacked into a hot knot at the
+ * top of the fissure; the reference shows a pale midline band there instead
+ */
+const HUB_GREY = 0.85;
 const AUTO_DEG_PER_S = 8;
 const EASE_TAU = 0.15;        // s; level / active easing (settles in ~0.6 s)
 const CAM_TAU = 0.2;          // s; camera + framing easing
 const THEME_SECONDS = 0.18;   // theme cross-fade (must finish within 200 ms)
 const BURST_SECONDS = 1.5;
 const BURST_STILL_AGE = 0.45; // renderFrame(): age at which a not-yet-started burst is shown
+const BURST_SHARE = 0.55;     // share of the region's fibres that carry a burst dash
 const INSIDE_ZOOM = 1.6;      // zoom above which the camera is "inside the fibres" (glitch when crossed)
+const INSIDE_FULL = 3.0;      // zoom at which the close-up look (sparser, thinner red) is fully on
+const INSIDE_RED_CUT = 0.3;   // share of the active region's red fibres that stay grey once inside (ref_007), dark theme,
+                              // and only while the region is on the camera's side (far-side red stays, like ref_008)
 const GLITCH_SECONDS = 0.25;
 const ZOOM_MIN = 0.35, ZOOM_MAX = 6;
 const TILT_MIN = -35, TILT_MAX = 60;
@@ -54,17 +86,19 @@ const DEG = Math.PI / 180;
 const FIBRE_VERT = /* glsl */ `
 attribute vec3 aTan;
 attribute vec4 aA;   // side*(1+seed), arc length s, fibre length, region+litRand
-attribute vec3 aB;   // brightness, width px, pulse class (1 fibre, 0.5 base row, 0.25 slice, 0 whisker)
+attribute vec3 aB;   // brightness, width px, pulse class (1 cortex, 0.875 tract, 0.5 base row, 0.25 slice, 0 whisker)
 uniform vec2 uRes;
-uniform float uPx, uTime, uCamDist, uRefDist, uTheme, uFlat, uGlitch, uGlitchSeed;
+uniform float uPx, uTime, uCamDist, uRefDist, uTheme, uFlat, uGlitch, uGlitchSeed, uInside, uFocus;
 uniform float uFrac[7];
 uniform float uVivid[7];
 uniform vec2 uBurst[7];
-varying float vDist;
-varying float vS;
-varying vec4 vPulse;   // head1, head2, dash length, burst envelope
-varying vec4 vLook;    // red, alpha, vivid, depth factor
-varying vec4 vGeo;     // core half width, pulse half width, feather, glow radius
+// software GL interpolates every used varying component per pixel and runs the fragment shader for every pixel of
+// every ribbon, so the colour is worked out here per vertex (both themes, cross-faded by uTheme) and the fragment
+// shader only shapes the stroke. Distances are in feather units; the two pulse dashes are given as dash coordinates
+// (0 at the head, -1 at the tail: linear in the arc length, so they interpolate exactly)
+varying vec4 vA;       // signed distance from the centreline, ambient dash coord, burst dash coord, core half width
+varying vec4 vB;       // pulse half width, feather / glow radius, pulse alpha, glow (dark) or ink wash (light) amount
+varying vec4 vCol;     // stroke colour, alpha
 
 float h11(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
 
@@ -84,12 +118,25 @@ void main() {
   float reg = floor(aA.w);
   float lr = aA.w - reg;
   int ri = int(reg + 0.5);
-  float frac = uFrac[ri];
   float vivid = uVivid[ri];
+  // uFrac already holds the close-up cut (CPU side: dark theme, region on the camera's side, zoomed in)
+  float frac = uFrac[ri];
   vec2 burst = uBurst[ri];
+  // the close-up thinning of red applies to the dark theme only (light-theme ink needs its weight to read)
+  float inD = uInside * (1.0 - uTheme);
+  // deep interior tracts (1) vs tract ends near the cortex and cortical strokes (0): ellipsoid fit of the
+  // fronto-parietal body, 1 at its surface
+  vec3 qe = (position - vec3(sign(position.x) * 0.335, 0.085, 0.07)) / vec3(0.445, 0.555, 0.91);
+  float deep = (abs(aB.z - ${PULSE_TRACT.toFixed(3)}) < 0.01 ? 1.0 : 0.0) * (1.0 - smoothstep(0.62, 0.92, length(qe)));
+  // light theme: the deep-tract emphasis (heavier ink, wider, crimson wash) is for the whole-brain view; close up
+  // every red fibre already takes the heavy ink, so the emphasis mostly fades
+  float deepL = deep * (1.0 - 0.7 * uInside) * uTheme;
   // a fibre is red when its lit-rank is below the region's lit fraction (soft edge = smooth level changes)
   float red = frac <= 0.002 ? 0.0 : 1.0 - smoothstep(frac - 0.035, frac + 0.035, lr);
   if (aB.z < 0.4) red = 0.0; // slice streaks and whiskers are hologram decoration: always grey
+  // dark theme: red tracts fade to grey where they cross the top of the corpus callosum (HUB_GREY)
+  float hub = (1.0 - smoothstep(0.06, 0.16, abs(position.x))) * smoothstep(-0.02, 0.06, position.y) * (1.0 - smoothstep(0.24, 0.34, position.y));
+  red *= 1.0 - ${HUB_GREY.toFixed(3)} * hub * (abs(aB.z - ${PULSE_TRACT.toFixed(3)}) < 0.01 ? 1.0 : 0.0) * (1.0 - uTheme);
 
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float dist = max(-mv.z, 1e-3);
@@ -109,7 +156,10 @@ void main() {
 
   float persp = clamp(pow(uRefDist / dist, 0.55), 0.8, 2.4);
   float dn = clamp((uCamDist + 0.92 - dist) / 1.84, 0.0, 1.0);
-  float depthF = mix(0.26, 1.0, dn * dn * (3.0 - 2.0 * dn));
+  // inside the network the close-up red around the camera is thinned; the far wall keeps its red (ref_008)
+  float inR = inD * smoothstep(0.35, 0.75, dn);
+  // depth cue: far-side grey fades to 0.17, far-side red keeps a higher floor (the far wall's red still reads)
+  float depthF = mix(mix(0.17, ${RED_DEPTH_FLOOR.toFixed(3)}, red), 1.0, dn * dn * (3.0 - 2.0 * dn));
   float nearFade = smoothstep(0.1, 0.45, dist);
   float shimmer = 1.0 + 0.16 * sin(uTime * (0.8 + seed * 1.7) + seed * 61.0 + s * 9.0);
 
@@ -124,75 +174,95 @@ void main() {
   float speed = mix(0.24, 0.05, slow) * mix(0.75, 1.35, h11(seed * 77.7 + k * 0.37));
   float dash = mix(mix(0.06, 0.16, h11(seed * 311.1 + k * 1.3)), 0.05, slow);
   float head1 = fire > 0.5 ? ph * T * speed : -10.0;
-  // burst pulse (pulse(region)): dashes race along the region's fibres
+  // burst pulse (pulse(region)): dashes race along about half of the region's fibres. The cortex is drawn as short
+  // broken runs, so a burst dash is a little longer, bolder and brighter than an ambient one: it still reads as a
+  // racing burst although part of each dash falls into the black gaps between runs
   float env = burst.y;
   float head2 = -10.0;
-  if (env > 0.001 && pc > 0.0 && h11(seed * 191.9) < 0.62) {
+  float dash2 = mix(mix(0.08, 0.16, h11(seed * 271.3)), 0.07, slow);
+  if (env > 0.001 && pc > 0.0 && h11(seed * 191.9) < ${BURST_SHARE.toFixed(3)}) {
     float period = len + 0.3;
     head2 = mod(burst.x * 0.95 + h11(seed * 53.3) * period, period);
   }
   float m = 0.06;
   float near1 = step(head1 - dash - m, s) * step(s, head1 + m);
-  float near2 = step(head2 - dash - m, s) * step(s, head2 + m);
-  float pulseHalf = 0.95 * uPx * clamp(persp, 1.0, 2.0);
-  float coreHalf = 0.5 * aB.y * persp * uPx * (1.0 + 0.4 * red);
+  float near2 = step(head2 - dash2 - m, s) * step(s, head2 + m);
+  float pulseHalf = 0.95 * uPx * clamp(persp, 1.0, 2.0) * (1.0 + 0.2 * env); // bursts are a little bolder
+  // red reads slightly thicker; inside the network (dark theme) the close-up red is not widened further
+  float coreHalf = 0.5 * aB.y * persp * uPx * (1.0 + (0.3 + 0.25 * vivid) * red * (1.0 - 0.6 * inR))
+    * (1.0 + (${LIGHT_RED_TRACT_WIDTH.toFixed(3)} * deepL + 0.3 * uInside * uTheme) * red); // light: deep / close-up red ink
   float feather = (0.5 + 0.4 * max(persp - 1.0, 0.0)) * max(uPx * 0.75, 1.0);
-  float glowR = (1.6 + 0.9 * vivid) * uPx * persp;
-  float hw = max(coreHalf, max(near1, near2) * pulseHalf) + feather + 0.5 + red * glowR * 1.6 * (1.0 - uTheme);
+  // dark: red glow (close-up red stays crisp instead of blooming); light: ink wash radius around deep red tracts
+  float glowR = mix((1.4 + 0.6 * vivid) * uPx * min(persp, 1.35), ${LIGHT_WASH_R.toFixed(2)} * uPx * min(persp, 1.6), uTheme);
+  float glowOn = red * mix(1.0, deepL, uTheme);
+  float hw = max(coreHalf, max(near1, near2) * pulseHalf) + feather + 0.5 + glowOn * glowR * 1.2;
 
   gl_Position = c0;
   gl_Position.xy += vec2(-dir.y, dir.x) * side * hw * 2.0 / uRes * c0.w;
   glitch(gl_Position);
 
-  vDist = side * hw;
-  vS = s;
-  vPulse = vec4(head1, head2, dash, env);
+  // the burst fades in and out by its dashes growing and shrinking with the envelope
+  float dash2e = dash2 * min(1.0, env * 1.4);
+  float invF = 1.0 / feather;
+  vA = vec4(side * hw * invF, (s - head1) / dash, dash2e > 1e-4 ? (s - head2) / dash2e : 1e4, coreHalf * invF);
   float alpha = aB.x * depthF * nearFade * shimmer * (1.0 + 0.9 * env);
-  vLook = vec4(red, alpha, vivid, depthF * nearFade);
-  vGeo = vec4(coreHalf, pulseHalf, feather, glowR);
+  // dark theme: grey recedes while something is lit; deep red tracts a little stronger
+  float focusDim = pc < 0.75 ? ${FOCUS_DIM_ROWS.toFixed(3)} : ${FOCUS_DIM.toFixed(3)};
+  alpha *= (1.0 - focusDim * uFocus * (1.0 - red) * (1.0 - uTheme)) * mix(1.0, ${DEEP_RED_GAIN.toFixed(3)}, deep * red * (1.0 - uTheme));
+  // light theme: the grey fibre ink is kept light (ref_005 reads as fine pencil), the scan rows a little firmer,
+  // red keeps its weight so the lit regions still read
+  alpha *= mix(1.0, pc < 0.75 ? 1.12 : mix(0.78, mix(1.0, ${LIGHT_RED_TRACT.toFixed(3)}, deepL), red), uTheme);
+  alpha *= 1.0 - 0.2 * red * inR;
+  float dF = depthF * nearFade;
+
+  // dark theme: additive light. Pure crimson (#e8212b family): red light must not wash towards pink over the grey
+  vec3 redC = mix(vec3(0.72, 0.07, 0.10), vec3(0.92, 0.12, 0.16), vivid);
+  float aRed = min(1.0, (alpha * 1.85 + 0.09 * dF) * mix(${LIT_RED_GAIN.toFixed(3)}, 1.45, vivid));
+  vec3 colD = mix(vec3(0.80, 0.82, 0.86), redC, red);
+  float aD = mix(alpha, aRed, red);
+  float glowD = red * (0.05 + 0.11 * vivid) * dF * min(1.0, alpha * 3.0);
+  // light theme: pencil ink, normal alpha. Cortical red is a muted crimson pencil (the rim reads grey); the deep
+  // tracts, and everything once inside the fibres, take the heavy crimson ink that shows through ref_005's frosted
+  // panel as a soft haze (with a faint crimson wash around the deep tracts)
+  float heavy = max(deep, uInside);
+  vec3 redL = mix(mix(vec3(0.62, 0.2, 0.25), vec3(0.6, 0.11, 0.16), vivid),
+                  mix(vec3(0.74, 0.20, 0.23), vec3(0.83, 0.15, 0.19), vivid), heavy);
+  float aRL = mix((alpha * 1.3 + 0.05 * dF) * mix(0.6, 1.1, vivid),
+                  (alpha * 1.6 + 0.08 * dF) * mix(0.9, 1.15, vivid) * (1.0 + 0.25 * uInside), heavy);
+  vec3 colL = mix(vec3(0.1, 0.09, 0.11), redL, red);
+  float aL = mix(alpha * 1.05, min(1.0, aRL), red);
+  float washL = red * deep * (1.0 - 0.7 * uInside) * ${LIGHT_WASH_A.toFixed(3)} * dF;
+
+  vB = vec4(pulseHalf * invF, feather / glowR, mix(mix(0.35, 1.0, dF), mix(0.4, 0.95, dF), uTheme), mix(glowD, washL, uTheme));
+  vCol = vec4(mix(colD, colL, uTheme), mix(aD, aL, uTheme));
 }
 `;
 
 const FIBRE_FRAG = /* glsl */ `
 precision highp float;
 uniform float uTheme;
-varying float vDist;
-varying float vS;
-varying vec4 vPulse;
-varying vec4 vLook;
-varying vec4 vGeo;
+varying vec4 vA;
+varying vec4 vB;
+varying vec4 vCol;
 void main() {
-  float d = abs(vDist);
-  float e = 0.004;
-  float t1 = vPulse.x - vPulse.z, t2 = vPulse.y - vPulse.z;
-  float in1 = smoothstep(t1 - e, t1 + e, vS) * (1.0 - smoothstep(vPulse.x - e, vPulse.x + e, vS));
-  float in2 = smoothstep(t2 - e, t2 + e, vS) * (1.0 - smoothstep(vPulse.y - e, vPulse.y + e, vS)) * min(1.0, vPulse.w * 1.4);
-  float pulse = clamp(max(in1, in2), 0.0, 1.0);
-  float red = vLook.x, alpha = vLook.y, vivid = vLook.z, depthF = vLook.w;
-  float halfW = mix(vGeo.x, vGeo.y, pulse);
-  float core = 1.0 - smoothstep(halfW - vGeo.z, halfW + vGeo.z, d);
-
-  // dark theme: additive light
-  vec3 grey = vec3(0.80, 0.82, 0.86);
-  vec3 redC = mix(vec3(0.78, 0.09, 0.13), vec3(0.95, 0.135, 0.175), vivid);
-  float aRed = min(1.0, (alpha * 1.9 + 0.1 * depthF) * mix(0.85, 1.35, vivid));
-  vec3 colD = mix(grey, redC, red);
-  float aD = mix(alpha, aRed, red);
-  colD = mix(colD, vec3(1.0), pulse);
-  aD = mix(aD, mix(0.35, 1.0, depthF), pulse);
-  float glow = red * (0.07 + 0.13 * vivid) * exp(-d * d / (vGeo.w * vGeo.w)) * depthF * min(1.0, alpha * 3.0);
-  vec4 dark = vec4(colD * aD * core + redC * glow, 0.0);
-
-  // light theme: pencil ink, normal alpha
-  vec3 ink = vec3(0.075, 0.075, 0.09);
-  vec3 redL = mix(vec3(0.74, 0.20, 0.23), vec3(0.83, 0.15, 0.19), vivid);
-  vec3 colL = mix(ink, redL, red);
-  float aL = mix(alpha * 0.75, min(1.0, (alpha * 1.6 + 0.08 * depthF) * mix(0.9, 1.15, vivid)), red);
-  colL = mix(colL, vec3(0.03, 0.03, 0.04), pulse);
-  aL = mix(aL, mix(0.4, 0.95, depthF), pulse) * core;
-  vec4 light = vec4(colL * aL, aL);
-
-  gl_FragColor = mix(dark, light, uTheme);
+  float d = abs(vA.x); // feather units
+  const float E = 0.04; // soft dash ends (dash lengths)
+  float in1 = smoothstep(-1.0 - E, -1.0 + E, vA.y) * (1.0 - smoothstep(-E, E, vA.y));
+  float in2 = smoothstep(-1.0 - E, -1.0 + E, vA.z) * (1.0 - smoothstep(-E, E, vA.z));
+  float pulse = max(in1, in2);
+  float halfW = mix(vA.w, vB.x, pulse);
+  float core = 1.0 - smoothstep(halfW - 1.0, halfW + 1.0, d);
+  // pulse dashes: white light (dark) or near-black ink (light); burst dashes stay bright on the far side too
+  float a = mix(vCol.a, min(1.0, vB.z + in2 * 0.2), pulse) * core;
+  vec3 col = mix(vCol.rgb, mix(vec3(1.0), vec3(0.03, 0.03, 0.04), uTheme), pulse);
+  // premultiplied: alpha 0 => additive light (dark theme), alpha a => ink (light theme)
+  vec4 o = vec4(col * a, a * uTheme);
+  if (vB.w > 0.0) {
+    // dark: red glow around red fibres; light: soft crimson ink wash around deep red tracts, under the ink core
+    float gq = d * vB.y;
+    o += vec4(vCol.rgb, uTheme) * (vB.w * exp(-gq * gq) * (1.0 - o.a));
+  }
+  gl_FragColor = o;
 }
 `;
 
@@ -223,7 +293,7 @@ void main() {
   glitch(gl_Position);
   float persp = clamp(pow(uRefDist / dist, 0.7), 0.8, 5.0);
   float dn = clamp((uCamDist + 0.92 - dist) / 1.84, 0.0, 1.0);
-  float depthF = mix(0.3, 1.0, dn * dn * (3.0 - 2.0 * dn));
+  float depthF = mix(mix(0.3, 0.38, red), 1.0, dn * dn * (3.0 - 2.0 * dn));
   float nearFade = smoothstep(0.1, 0.45, dist);
   float tw = 0.8 + 0.2 * sin(uTime * (1.2 + aP.w * 2.4) + aP.w * 97.0);
   float size = aP.x * uPx * persp;
@@ -234,16 +304,16 @@ void main() {
 
 const POINT_FRAG = /* glsl */ `
 precision highp float;
-uniform float uTheme;
+uniform float uTheme, uFocus;
 varying vec4 vLook;
 void main() {
   float r = length(gl_PointCoord * 2.0 - 1.0);
   float a = (1.0 - smoothstep(vLook.w - 0.25, vLook.w + 0.3, r)) * vLook.y;
-  vec3 redC = mix(vec3(0.78, 0.09, 0.13), vec3(0.95, 0.135, 0.175), vLook.z);
+  vec3 redC = mix(vec3(0.72, 0.07, 0.10), vec3(0.92, 0.12, 0.16), vLook.z);
   vec3 colD = mix(vec3(0.84, 0.86, 0.9), redC, vLook.x);
-  float aD = a * mix(1.0, 1.35, vLook.x);
-  vec3 colL = mix(vec3(0.075, 0.075, 0.09), vec3(0.78, 0.17, 0.2), vLook.x);
-  float aL = a * 0.7;
+  float aD = a * mix(1.0 - ${FOCUS_DIM.toFixed(3)} * uFocus, 1.35, vLook.x);
+  vec3 colL = mix(vec3(0.1, 0.09, 0.11), vec3(0.6, 0.13, 0.18), vLook.x);
+  float aL = a * 0.85;
   gl_FragColor = mix(vec4(colD * aD, 0.0), vec4(colL * aL, aL), uTheme);
 }
 `;
@@ -272,7 +342,7 @@ export class BrainView implements BrainViewApi {
   private readonly uniforms: {
     uRes: { value: THREE.Vector2 }; uPx: { value: number }; uTime: { value: number }; uCamDist: { value: number };
     uRefDist: { value: number }; uTheme: { value: number }; uFlat: { value: number };
-    uGlitch: { value: number }; uGlitchSeed: { value: number };
+    uGlitch: { value: number }; uGlitchSeed: { value: number }; uInside: { value: number }; uFocus: { value: number };
     uFrac: { value: Float32Array }; uVivid: { value: Float32Array }; uBurst: { value: Float32Array };
   };
   private readonly pixelRatioOpt: number | null;
@@ -319,6 +389,10 @@ export class BrainView implements BrainViewApi {
   // nearest / farthest distance from the camera to the brain surface (for RegionScreen.depth)
   private nearD = 1;
   private farD = 2;
+  /** per region: mean of its surface anchors as (|x|, y, z) (one hemisphere; mirrored to the camera's side) */
+  private readonly regionCentre = new Float32Array(REGION_COUNT * 3);
+  /** per region: 1 while the region is on the camera's side of the brain, 0 on the far side (close-up red cut) */
+  private readonly regionNear = new Float32Array(REGION_COUNT);
 
   // scratch
   private readonly v3 = new THREE.Vector3();
@@ -348,7 +422,7 @@ export class BrainView implements BrainViewApi {
     this.uniforms = {
       uRes: { value: new THREE.Vector2(1, 1) }, uPx: { value: 1 }, uTime: { value: 0 }, uCamDist: { value: REF_DIST },
       uRefDist: { value: REF_DIST }, uTheme: { value: this.themeLin }, uFlat: { value: 1 },
-      uGlitch: { value: 0 }, uGlitchSeed: { value: 0 },
+      uGlitch: { value: 0 }, uGlitchSeed: { value: 0 }, uInside: { value: 0 }, uFocus: { value: 0 },
       uFrac: { value: new Float32Array(REGION_COUNT) }, uVivid: { value: new Float32Array(REGION_COUNT) },
       uBurst: { value: new Float32Array(REGION_COUNT * 2) },
     };
@@ -367,7 +441,17 @@ export class BrainView implements BrainViewApi {
     this.scene.add(mesh, pts);
     this.scene.matrixAutoUpdate = false;
 
-    for (let r = 0; r < REGION_COUNT; r++) this.views.push(this.computeView(r));
+    for (let r = 0; r < REGION_COUNT; r++) {
+      this.views.push(this.computeView(r));
+      const a = g.anchors[r];
+      let cx = CORE[0], cy = CORE[1], cz = CORE[2];
+      if (r !== R_LIMBIC && a.count > 0) {
+        cx = 0; cy = 0; cz = 0;
+        for (let i = 0; i < a.count; i++) { cx += Math.abs(a.pos[i * 3]); cy += a.pos[i * 3 + 1]; cz += a.pos[i * 3 + 2]; }
+        cx /= a.count; cy /= a.count; cz /= a.count;
+      }
+      this.regionCentre[r * 3] = cx; this.regionCentre[r * 3 + 1] = cy; this.regionCentre[r * 3 + 2] = cz;
+    }
 
     this.loop = (ts: number): void => {
       if (!this.running) return;
@@ -526,9 +610,12 @@ export class BrainView implements BrainViewApi {
   }
 
   litFibreCount(): number {
+    // same rule as the shaders (see redCut): close up, part of a near active region's red stays grey (dark theme)
+    this.syncCamera();
+    const inside = smooth01(INSIDE_ZOOM, INSIDE_FULL, this.camTgt.zoom), dark = this.theme === 'light' ? 0 : 1;
     let n = 0;
     for (let r = 0; r < REGION_COUNT; r++) {
-      const f = this.fracTgt[r]; if (f <= 0) continue;
+      const f = this.fracTgt[r] * (1 - this.redCut(r, inside, dark) * this.vividTgt[r]); if (f <= 0) continue;
       const arr = this.geo.regionLitRand[r];
       let lo = 0, hi = arr.length;
       while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < f) lo = mid + 1; else hi = mid; }
@@ -604,12 +691,21 @@ export class BrainView implements BrainViewApi {
   private refreshTargets(): void {
     for (let r = 0; r < REGION_COUNT; r++) {
       const act = this.active === r;
-      this.fracTgt[r] = Math.max(this.level[r] * LIT_FRAC, act ? ACTIVE_FRAC : 0);
+      this.fracTgt[r] = Math.max(this.level[r] * LIT_FRAC, act ? ACTIVE_FRAC[r] : 0);
       this.vividTgt[r] = act ? 1 : 0;
     }
   }
 
   private triggerGlitch(): void { this.glitchStart = this.time; }
+
+  /**
+   * Close-up red cut for a region (times its vividness): once the camera is inside the network (inside 0..1) a share of
+   * the active region's red fibres goes back to grey so the grey still carries the view (ref_007). Dark theme only, and
+   * only while the region is on the camera's side: far-side red stays (ref_008), light-theme ink keeps its weight.
+   */
+  private redCut(r: number, inside: number, dark: number): number {
+    return INSIDE_RED_CUT * inside * dark * this.regionNear[r];
+  }
 
   /** keep turn values small without changing the eased difference between current and target */
   private normaliseTurn(): void {
@@ -670,9 +766,17 @@ export class BrainView implements BrainViewApi {
       if (q < lo) lo = q; if (q > hi) hi = q;
     }
     this.nearD = lo; this.farD = hi;
+    // which regions sit on the camera's side (same near/far normalisation as the shaders' depth cue)
+    const sx = cp.x < 0 ? -1 : 1;
+    for (let r = 0; r < REGION_COUNT; r++) {
+      const c = this.regionCentre;
+      const q = Math.hypot(sx * c[r * 3] - cp.x, c[r * 3 + 1] - cp.y, c[r * 3 + 2] - cp.z);
+      this.regionNear[r] = smooth01(0.35, 0.75, (d + 0.92 - q) / 1.84);
+    }
     this.uniforms.uCamDist.value = d;
     // rows read as flat scan lines only from outside at low tilt; inside the network they are 3D rings again
     this.uniforms.uFlat.value = (1 - smooth01(12, 32, Math.abs(this.cam.tilt))) * (1 - smooth01(1.3, 2.1, this.cam.zoom));
+    this.uniforms.uInside.value = smooth01(INSIDE_ZOOM, INSIDE_FULL, this.cam.zoom);
   }
 
   /**
@@ -752,8 +856,9 @@ export class BrainView implements BrainViewApi {
     u.uTime.value = this.time;
     const th = smooth01(0, 1, this.themeLin);
     u.uTheme.value = th;
+    const inside = u.uInside.value, dark = 1 - th;
     for (let r = 0; r < REGION_COUNT; r++) {
-      u.uFrac.value[r] = this.fracCur[r];
+      u.uFrac.value[r] = this.fracCur[r] * (1 - this.redCut(r, inside, dark) * this.vividCur[r]);
       u.uVivid.value[r] = this.vividCur[r];
       const age = this.time - this.burstStart[r];
       let env = 0;
@@ -761,6 +866,11 @@ export class BrainView implements BrainViewApi {
       u.uBurst.value[r * 2] = env > 0 ? age : 0;
       u.uBurst.value[r * 2 + 1] = env;
     }
+    // any region lit or active (eased with the levels): the grey recedes a little (dark theme); half as much once
+    // inside the fibres, where the grey carries the view (ref_007)
+    let focus = 0;
+    for (let r = 0; r < REGION_COUNT; r++) focus = Math.max(focus, Math.min(1, this.fracCur[r] / LIT_FRAC));
+    u.uFocus.value = focus * (1 - 0.5 * inside);
     // slice glitch: a few flickering frames, new band pattern every ~1/24 s
     const ga = this.time - this.glitchStart;
     if (ga >= 0 && ga < GLITCH_SECONDS) {

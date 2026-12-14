@@ -259,8 +259,11 @@ body.has-note:not(.is-compact) .col-left .panel { pointer-events: none; }
 body.is-inside:not(.has-note):not(.is-compact) .col :is(canvas, .ro-track, .dot) { opacity: 0.38; }
 body.is-inside:not(.has-note):not(.is-compact) .col:is(:hover, :focus-within) :is(canvas, .ro-track, .dot) { opacity: 1; }
 body.is-inside .brackets { opacity: 0.4; }
-/* o grau da bússola fica direto sobre as fibras: dentro do cérebro ganha o fundo macio dos números dos rótulos */
-body.is-inside .compass-deg { background: rgba(var(--bg-rgb), 0.9); box-shadow: 0 0 3px 2px rgba(var(--bg-rgb), 0.9); border-radius: 2px; }
+/* o grau da bússola fica direto sobre as fibras: dentro do cérebro ganha o fundo macio dos números dos rótulos. O status
+   vermelho dos painéis também: atrás do vidro, as fibras acesas passam logo abaixo dele */
+body.is-inside :is(.compass-deg, .panel-status) { background: rgba(var(--bg-rgb), 0.9); box-shadow: 0 0 3px 2px rgba(var(--bg-rgb), 0.9); border-radius: 2px; }
+/* as legendas dos números, no cinza mais fraco, ficam sobre as mesmas fibras: dentro do cérebro sobem um tom */
+body.is-inside .stat-cap { color: var(--text-2); }
 /* no claro, dentro do cérebro o vidro fica sobre as fibras rosadas: o vermelho do texto pequeno escurece um pouco */
 :root[data-theme='light'] body.is-inside { --accent-text: rgb(195, 21, 24); }
 
@@ -287,11 +290,12 @@ body.is-inside .compass-deg { background: rgba(var(--bg-rgb), 0.9); box-shadow: 
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; color: var(--text); will-change: transform, opacity;
 }
 .l3::before { content: ''; position: absolute; left: -11px; top: 4px; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.9); }
-/* nome e números ficam sobre as fibras: um fundo macio da cor do fundo por baixo de cada um (some sobre o fundo liso) */
-.l3-name, .l3-count { background: rgba(var(--bg-rgb), 0.9); box-shadow: 0 0 3px 2px rgba(var(--bg-rgb), 0.9); border-radius: 2px; }
+/* nome, números e trechos de nota ficam sobre as fibras: um fundo macio da cor do fundo por baixo de cada um
+   (some sobre o fundo liso); cada trecho tem o seu, do tamanho do texto */
+.l3-name, .l3-count, .l3-notes i { background: rgba(var(--bg-rgb), 0.9); box-shadow: 0 0 3px 2px rgba(var(--bg-rgb), 0.9); border-radius: 2px; }
 .l3-name { font-size: var(--fs-title); line-height: 1.2; text-shadow: 0 0 12px var(--bg), 0 0 4px var(--bg); }
 .l3-count { font-size: var(--fs-cap); line-height: 1.2; color: var(--text-2); font-variant-numeric: tabular-nums; text-shadow: 0 0 8px var(--bg); }
-.l3-notes { display: flex; flex-direction: column; gap: 2px; margin-top: 3px; }
+.l3-notes { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 3px; }
 .l3-notes i { font-family: var(--font-body); font-style: normal; font-size: var(--fs-cap); color: var(--text-2); white-space: nowrap; text-shadow: 0 0 10px var(--bg), 0 0 3px var(--bg); }
 
 /* ————— cartões sobre o cérebro: todos nascem na mesma linha (27,6% da altura) e crescem para baixo */
@@ -323,7 +327,9 @@ body.is-inside .compass-deg { background: rgba(var(--bg-rgb), 0.9); box-shadow: 
 .card-body { margin: 0; color: var(--text-2); font-size: var(--fs-body); max-width: 68ch; }
 .question { margin: 0; font-size: var(--fs-question); font-weight: 600; line-height: 1.4; color: var(--text); text-wrap: pretty; }
 .context { margin: 0; font-size: var(--fs-body); color: var(--text-2); max-width: 70ch; }
-.card-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; min-height: calc(var(--u) * 30); }
+/* o rodapé não encolhe abaixo do que tem dentro: num cartão baixo (celular deitado) o cartão rola, e o par
+   "Cancelar"/confirmação não invade a fileira de dias que vem depois */
+.card-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; min-height: calc(var(--u) * 30); flex-shrink: 0; }
 .card-foot-split { justify-content: space-between; flex-wrap: wrap; }
 .sent { font-size: var(--fs-cap); color: var(--accent-text); margin-right: auto; }
 
@@ -557,6 +563,8 @@ body.is-compact.is-landscape .notebar {
   body.is-compact .dock { left: 10px; right: 10px; }
   body.is-compact .dock-links { gap: 12px; }
   body.is-compact .dock-btn .icon { display: none; }
+  /* a barra também aperta: o subtítulo desce meio pixel para caber inteiro, sem reticências */
+  body.is-compact .topbar-sub { font-size: 9.5px; }
 }
 @media (pointer: coarse) and (max-width: 349.98px) {
   body.is-compact .dock-link::before { inset: -9px -6px; }

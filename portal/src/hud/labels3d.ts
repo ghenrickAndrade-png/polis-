@@ -3,6 +3,9 @@ import { h } from './dom';
 export interface RegionLabelData { name: string; count: string; notes: string[] }
 export interface ScreenPoint { x: number; y: number; visible: boolean; depth: number }
 
+/** Opacidade mínima de um rótulo à vista dentro do cérebro (o esmaecer pela profundidade para aqui). */
+const LABEL_MIN_OPACITY = 0.9;
+
 /**
  * Rótulos presos às regiões quando a câmera entra no cérebro: nome, contador de sinais e
  * trechos das notas enviadas para lá, flutuando entre as fibras.
@@ -26,7 +29,8 @@ export class Labels3D {
       const name = h('span', { class: 'l3-name' });
       const count = h('span', { class: 'l3-count' });
       const notes = h('span', { class: 'l3-notes' });
-      const root = h('button', { class: 'l3', type: 'button' }, name, count, notes);
+      // fora do cérebro só aparece com o foco do teclado: se a nota fecha pelo ponteiro, os cartões não lhe devolvem o foco
+      const root = h('button', { class: 'l3', type: 'button', 'data-keyboard-only': true }, name, count, notes);
       // o aperto do mouse (e o do toque, que o navegador repete como mouse) não leva o foco; o clique continua valendo.
       // Se outro rótulo tinha o foco do teclado, ele o solta: a região da vez passa a ser a da nota que vai abrir
       root.addEventListener('mousedown', (e) => {
@@ -75,8 +79,9 @@ export class Labels3D {
       }
       it.hidden = false;
       const p = pos(i);
-      // o rótulo com o foco aparece inteiro, mesmo enquanto o cérebro ainda vira a região para a frente
-      const a = i === this.focused ? 1 : on && p.visible ? this.strength * Math.max(0.25, Math.min(1, 1.15 - p.depth * 0.5)) : 0;
+      // o rótulo com o foco aparece inteiro, mesmo enquanto o cérebro ainda vira a região para a frente. Os de trás
+      // esmaecem pouco: a opacidade leva junto o fundo macio do texto, e abaixo de 0,9 o texto perde contraste sobre as fibras
+      const a = i === this.focused ? 1 : on && p.visible ? this.strength * Math.max(LABEL_MIN_OPACITY, Math.min(1, 1.15 - p.depth * 0.5)) : 0;
       it.root.style.opacity = a.toFixed(3);
       it.root.style.pointerEvents = a > 0.4 ? 'auto' : 'none';
       it.root.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;

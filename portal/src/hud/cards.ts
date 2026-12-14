@@ -12,21 +12,35 @@ type Tab = 0 | 1 | 2;
 const TAB_KIND: Exclude<SignalKind, 'note'>[] = ['answer', 'move', 'tonight'];
 
 /**
- * Depois de uma ação redesenhar o cartão, os botões de ação novos ignoram cliques por este tempo:
- * o segundo toque de um toque duplo cai bem em cima deles. Um toque duplo lento (300 ms entre os toques,
- * mais o tempo de cada toque) chega a uns 400 ms entre os dois cliques; 600 ms deixam folga.
+ * Depois de uma ação feita com o ponteiro redesenhar o cartão, os botões de ação novos (e os dias da fileira)
+ * ignoram cliques do ponteiro por este tempo: o segundo toque de um toque duplo cai bem em cima deles. No celular,
+ * um toque duplo lento (sem contar como duplo) chega a quase 1 s entre os dois cliques; um toque de propósito
+ * no botão novo vem depois de ler o que apareceu.
  */
-export const ACTION_QUIET_MS = 600;
+export const ACTION_QUIET_MS = 1000;
 /** Apagar em dois passos: a confirmação só vale depois deste tempo desde que o botão armou... */
 export const CONFIRM_DELAY_MS = 700;
+/** ..."Cancelar" ignora cliques por este, que não passa da espera da confirmação... */
+export const CANCEL_QUIET_MS = 600;
 /** ...e o botão desarma sozinho depois deste. */
 const DISARM_MS = 6000;
 /** Quanto tempo um aviso fica na região lida pelos leitores de tela. */
 const LIVE_MS = 4000;
 
-/** Clique que vale num botão de ação: não é o segundo de um duplo clique nem chega logo depois de o cartão mudar. */
-export function actionClickOk(detail: number, now: number, quietUntil: number): boolean {
-  return detail <= 1 && now >= quietUntil;
+/**
+ * Clique do teclado (Enter ou Espaço num botão) ou de um leitor de tela: chega com `detail` 0. O rótulo de uma
+ * ação também repassa o clique ao disco com `detail` 0, mas esse veio do ponteiro (`forwarded`).
+ */
+export function isKeyboardClick(detail: number, forwarded = false): boolean {
+  return detail === 0 && !forwarded;
+}
+
+/**
+ * Clique que vale num botão de ação: não é o segundo de um duplo clique nem chega logo depois de o cartão mudar.
+ * O teclado não tem toque duplo: um clique dele (`keyboard`) não espera.
+ */
+export function actionClickOk(detail: number, now: number, quietUntil: number, keyboard = false): boolean {
+  return detail <= 1 && (keyboard || now >= quietUntil);
 }
 
 /** Confirmação de apagar: só um clique simples, e só depois da espera desde que o botão armou. */
@@ -72,9 +86,10 @@ function bindEmpty(field: HTMLTextAreaElement | HTMLInputElement, btn: HTMLButto
   sync();
 }
 
-function closeButton(onClick: () => void): HTMLButtonElement {
+/** O X dos cartões e da nota. `onClick` sabe se veio do ponteiro (e não do teclado). */
+function closeButton(onClick: (pointer: boolean) => void): HTMLButtonElement {
   const b = h('button', { class: 'card-close', type: 'button', 'aria-label': UI.close, title: UI.close, 'data-fk': 'close' }, icons.close());
-  b.addEventListener('click', onClick);
+  b.addEventListener('click', (e) => onClick(!isKeyboardClick(e.detail)));
   return b;
 }
 
@@ -122,8 +137,10 @@ export class Cards {
   private disarmTimer = 0;
   /** largura (px) do botão de apagar quando armou: "Cancelar" ocupa pelo menos esse lugar inteiro */
   private armWidth = 0;
-  /** até quando os botões desenhados por uma ação ignoram cliques */
+  /** até quando os botões desenhados por uma ação ignoram cliques do ponteiro */
   private quietUntil = 0;
+  /** o clique que o disco recebe agora veio repassado pelo rótulo (ponteiro, apesar do `detail` 0) */
+  private forwarded = false;
   /** vista desenhada por último (a animação de entrada só toca quando ela muda) */
   private shownKey = 'none';
   /** controle (data-fk) que recebe o foco depois do próximo redesenho */
@@ -151,16 +168,16 @@ export class Cards {
 
   /**
    * Fecha o cartão ou a nota. Se o foco estava neles, ele volta para quem os abriu.
-   * `byUser` (Esc ou o X): o foco também volta quando estava perdido no <body>.
+   * `byUser` (Esc ou o X): o foco também volta quando estava perdido no <body>. `pointer`: fechou pelo ponteiro (o X).
    */
-  close(byUser = false) {
+  close(byUser = false, pointer = false) {
     const wasOpen = this.isOpen();
     const a = document.activeElement;
     const lost = !a || a === document.body;
     const giveBack = lost ? byUser : this.holds(a);
     this.noteRegion = null;
     this.show('none');
-    if (wasOpen && giveBack) this.returnFocus();
+    if (wasOpen && giveBack) this.returnFocus(pointer);
   }
 
   /** Abre a jornada no ponto certo: convite, dia atual ou fechamento. */
@@ -229,11 +246,15 @@ export class Cards {
     else if (!this.isOpen()) this.opener = null;
   }
 
-  /** Devolve o foco a quem abriu; se ele sumiu (ou ninguém abriu), ao disco da jornada. Nunca deixa o foco no <body>. */
-  private returnFocus() {
+  /**
+   * Devolve o foco a quem abriu; se ele sumiu (ou ninguém abriu), ao disco da jornada. Nunca deixa o foco no <body>.
+   * Quem só aparece com o foco do teclado (um rótulo do cérebro, `data-keyboard-only`) não recebe o foco de volta
+   * quando o fechamento veio do ponteiro: sem o anel de foco ele não ficaria à vista, e o foco ficaria num rótulo que some.
+   */
+  private returnFocus(pointer = false) {
     const o = this.opener;
     this.opener = null;
-    if (o && o.isConnected && o.tabIndex >= 0 && !(o as HTMLButtonElement).disabled && o.getClientRects().length) {
+    if (o && !(pointer && o.dataset.keyboardOnly !== undefined) && o.isConnected && o.tabIndex >= 0 && !(o as HTMLButtonElement).disabled && o.getClientRects().length) {
       o.focus({ preventScroll: true });
       if (document.activeElement === o) return;
     }
@@ -316,7 +337,8 @@ export class Cards {
 
   /**
    * Linha de ação: rótulo, tracinho com ponto e o botão-disco. Com `guarded`, o segundo clique de um
-   * duplo clique (no disco ou no rótulo) e cliques logo depois de uma ação redesenhar o cartão não valem.
+   * duplo clique (no disco ou no rótulo) e cliques do ponteiro logo depois de uma ação redesenhar o cartão não valem.
+   * O teclado não passa pela espera e não a abre: Enter não tem "segundo toque", e o foco vai para a aba nova.
    */
   private actionRow(label: string, icon: SVGElement, key: string, onClick: () => void, extra = '', guarded = true): { row: HTMLElement; btn: HTMLButtonElement } {
     const text = h('span', { class: 'action-label', text: label });
@@ -324,13 +346,19 @@ export class Cards {
     btn.dataset.fk = key;
     const row = h('div', { class: `action ${extra}`.trim() }, text, h('i', { class: 'action-lead', 'aria-hidden': 'true' }), btn);
     btn.addEventListener('click', (e) => {
-      if (guarded && !actionClickOk(e.detail, performance.now(), this.quietUntil)) { e.preventDefault(); return; }
+      const keyboard = isKeyboardClick(e.detail, this.forwarded);
+      if (guarded && !actionClickOk(e.detail, performance.now(), this.quietUntil, keyboard)) { e.preventDefault(); return; }
       onClick();
       // a ação trocou o cartão: o que apareceu sob o ponteiro não recebe o resto do duplo clique
-      if (guarded && !row.isConnected) this.quietUntil = performance.now() + ACTION_QUIET_MS;
+      if (guarded && !keyboard && !row.isConnected) this.quietUntil = performance.now() + ACTION_QUIET_MS;
     });
-    // o rótulo aciona o disco (que repassa como clique simples): por isso o duplo clique é barrado aqui também
-    text.addEventListener('click', (e) => { if (e.detail <= 1) btn.click(); });
+    // o rótulo aciona o disco (que repassa como clique simples): por isso o duplo clique é barrado aqui também,
+    // e o disco fica sabendo que o clique veio do ponteiro
+    text.addEventListener('click', (e) => {
+      if (e.detail > 1) return;
+      this.forwarded = true;
+      try { btn.click(); } finally { this.forwarded = false; }
+    });
     return { row, btn };
   }
 
@@ -374,7 +402,7 @@ export class Cards {
     };
     if (from < n) this.gaugeTimer = window.setTimeout(stepUp, 520);
     return h('section', { class: 'card card-gauge', 'aria-label': `${UI.gauge.title}: ${n} ${UI.gauge.of(DAY_COUNT)}` },
-      closeButton(() => this.close(true)),
+      closeButton((pointer) => this.close(true, pointer)),
       h('p', { class: 'card-eyebrow', text: UI.gauge.title }),
       gauge,
       act.row);
@@ -385,7 +413,7 @@ export class Cards {
     const n = daysAnswered(s);
     const act = this.actionRow(UI.journey.cta, icons.arrowRight(), 'journey-go', () => { this.deps.start(); this.openDay(1, 0); });
     return h('section', { class: 'card card-journey', 'aria-labelledby': 'journey-h' },
-      closeButton(() => this.close(true)),
+      closeButton((pointer) => this.close(true, pointer)),
       h('div', { class: 'card-top' }, h('p', { class: 'card-eyebrow', text: UI.journey.eyebrow }), h('p', { class: 'card-status', text: n === 0 ? UI.journey.notStarted : UI.journey.running(n) })),
       h('h2', { class: 'card-heading', id: 'journey-h', text: UI.journey.heading }),
       h('p', { class: 'card-body', text: UI.journey.body }),
@@ -423,7 +451,7 @@ export class Cards {
     else if (this.tab === 1) this.fillMove(panel, s, d);
     else this.fillTonight(panel, s, d);
     return h('section', { class: 'card card-day', 'aria-labelledby': 'day-h' },
-      closeButton(() => this.close(true)),
+      closeButton((pointer) => this.close(true, pointer)),
       h('div', { class: 'card-top' }, h('p', { class: 'card-eyebrow' }, h('i', { class: 'dot' }), UI.day.of(d.day)), h('p', { class: 'card-status', text: d.label })),
       h('h2', { class: 'card-heading', id: 'day-h', text: d.title }),
       tabs, panel, this.stepper(s, d.day));
@@ -513,7 +541,12 @@ export class Cards {
         'aria-label': UI.day.dayButton(d.day, state), 'aria-current': d.day === current ? 'step' : undefined,
         title: open ? `${d.label} · ${d.area}` : UI.day.locked(d.day),
       }, h('span', { text: String(d.day) }));
-      b.addEventListener('click', () => { if (s.startedAt === null) this.deps.start(); this.openDay(d.day); });
+      // depois de uma ação o cartão muda de altura e um dia pode parar debaixo do dedo: vale a mesma guarda das ações
+      b.addEventListener('click', (e) => {
+        if (!actionClickOk(e.detail, performance.now(), this.quietUntil, isKeyboardClick(e.detail))) return;
+        if (s.startedAt === null) this.deps.start();
+        this.openDay(d.day);
+      });
       nav.append(b);
     }
     return nav;
@@ -536,7 +569,12 @@ export class Cards {
     if (this.armWidth > 0) cancel.style.minWidth = `${this.armWidth}px`;
     cancel.addEventListener('click', (e) => { if (actionClickOk(e.detail, performance.now(), this.quietUntil)) this.disarm(true); });
     const confirm = h('button', { class: 'btn-ghost is-armed', type: 'button', text: confirmLabel, 'data-fk': 'reset-confirm' });
-    confirm.addEventListener('click', (e) => { if (confirmClickOk(e.detail, performance.now(), this.armedAt)) onConfirm(); });
+    confirm.addEventListener('click', (e) => {
+      if (!confirmClickOk(e.detail, performance.now(), this.armedAt)) return;
+      onConfirm();
+      // o convite que aparece no lugar fica sob o ponteiro: o resto de um toque duplo não começa a jornada
+      if (!isKeyboardClick(e.detail)) this.quietUntil = performance.now() + ACTION_QUIET_MS;
+    });
     return h('div', { class: 'reset-pair' }, cancel, confirm);
   }
 
@@ -547,7 +585,8 @@ export class Cards {
     this.armWidth = btn ? btn.offsetWidth + 2 : 0;
     this.resetArmed = true;
     this.armedAt = performance.now();
-    this.quietUntil = this.armedAt + ACTION_QUIET_MS;
+    // "Cancelar" (sob o ponteiro) ignora o resto do toque duplo, mas aceita um toque antes de a confirmação aceitar
+    this.quietUntil = this.armedAt + CANCEL_QUIET_MS;
     // o foco vai para "Cancelar": Enter repetido pelo teclado cai nele, não na confirmação
     this.pendingFocus = 'reset-cancel';
     // sem resposta, desarma sozinho; se o foco estava no par, ele volta para o botão de apagar
@@ -589,7 +628,7 @@ export class Cards {
     // armado, o rodapé mostra só "Cancelar" e a confirmação (o link volta ao desarmar)
     const play = this.resetArmed ? null : h('a', { class: 'btn-link', href: GAME_URL, target: '_blank', rel: 'noopener', 'data-fk': 'play' }, UI.done.play, icons.arrowRight());
     return h('section', { class: 'card card-done', 'aria-labelledby': 'done-h' },
-      closeButton(() => this.close(true)),
+      closeButton((pointer) => this.close(true, pointer)),
       h('div', { class: 'card-top' }, h('p', { class: 'card-eyebrow', text: UI.journey.eyebrow }), h('p', { class: 'card-status', text: UI.journey.running(daysAnswered(s)) })),
       h('div', { class: 'done-row' },
         h('div', { class: 'gauge gauge-sm' }, ring(daysAnswered(s), DAY_COUNT), h('div', { class: 'gauge-num' }, h('strong', { text: String(daysAnswered(s)) }), h('span', { text: UI.gauge.of(DAY_COUNT) }))),
@@ -607,7 +646,7 @@ export class Cards {
     });
     const play = this.resetArmed ? null : h('a', { class: 'btn-link', href: GAME_URL, target: '_blank', rel: 'noopener', 'data-fk': 'play' }, UI.footer.play, icons.arrowRight());
     return h('section', { class: 'card card-about', 'aria-labelledby': 'about-h' },
-      closeButton(() => this.close(true)),
+      closeButton((pointer) => this.close(true, pointer)),
       h('p', { class: 'card-eyebrow', text: UI.footer.about }),
       h('h2', { class: 'card-heading', id: 'about-h', text: UI.about.heading }),
       h('p', { class: 'card-body', text: UI.about.body }),
@@ -633,7 +672,7 @@ export class Cards {
     this.noteEl.replaceChildren(
       h('div', { class: 'note-main' }, h('label', { class: 'card-eyebrow', for: 'note-input' }, h('i', { class: 'dot' }), UI.note.eyebrow(this.noteLabel)), input),
       act.row,
-      closeButton(() => this.close(true)));
+      closeButton((pointer) => this.close(true, pointer)));
   }
 
   private submitNote() {

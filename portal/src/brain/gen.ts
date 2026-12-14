@@ -21,11 +21,11 @@ export const REGIONS = 7;
 // Tunable generation constants
 // ------------------------------------------------------------------------------------------------
 export const GEN = {
-  shellStrokes: 760,      // surface strokes (before forks)
+  shellStrokes: 700,      // surface strokes (before forks)
   shellStepsMin: 5,       // shell stroke length in steps of 0.0155 (short gyrus-like strokes, a few long ones)
   shellStepsSpan: 22,
   shellForkProb: 0.34,    // chance a shell stroke spawns a Y fork
-  rimTicks: 700,          // very short surface strokes: the ragged, beaded silhouette
+  rimTicks: 200,          // very short surface strokes (the beaded silhouette itself comes from the rim dots)
   shellKinkProb: 0.09,    // per-step chance of an abrupt elbow in a shell stroke
   deepShellStrokes: 80,   // strokes sliding on inner iso-shells (gives the cortex some thickness)
   midGreyShare: 0.5,      // share of fibres in the mid-grey tier (the rest: faint, plus a few bright)
@@ -39,9 +39,18 @@ export const GEN = {
   whiskers: 80,           // faint horizontal "glitch" streaks at the silhouette
   rowSpacing: 0.0275,     // vertical spacing of the cerebellum / stem scan rows (~6 px at default zoom)
   dotsOnFibres: 600,
-  dotsShell: 1200,
+  dotsShell: 700,
+  dotsRim: 1900,          // dots on the cortical surface: the beaded silhouette
   dotsHalo: 320,
-  dotsBase: 380,
+  dotsBase: 600,
+  // broken strokes: every fibre is drawn as runs with black gaps between them (in polyline samples)
+  shellRunMin: 3, shellRunSpan: 6, shellGapMin: 2, shellGapSpan: 2,
+  tractRunMin: 10, tractRunSpan: 24, tractGapMin: 1, tractGapSpan: 1,
+  jagShell: 0.0065,       // sideways corner offset of the jagged shell strokes (world units; 1 px ~ 0.0048)
+  beadShell: 0.3,         // chance of a bead (bright dot) at a shell run end
+  beadTract: 0.18,
+  limbicDepth: 0.15,      // tract runs deeper than this below the cortex may belong to the limbic core
+  limbicShare: 0.65,
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -214,6 +223,11 @@ export function regionAt(x: number, y: number, z: number, depth: number): number
     const ring = (y - 0.0) * (y - 0.0) / (0.3 * 0.3) + (z - 0.02) * (z - 0.02) / (0.58 * 0.58);
     if (ring < 1) return R_LIMBIC;
   }
+  return cortexAt(x, y, z);
+}
+/** Cortical lobe of a point (regionAt without the limbic core / medial ring). */
+function cortexAt(x: number, y: number, z: number): number {
+  const ax = Math.abs(x);
   if (z + 0.3 * y < -0.58) return R_OCCIPITAL;
   const sylY = SY0y + (SY0z - z) * 0.244;
   if (sdTemporal(ax, y, z) < 0.035 && y < sylY + 0.02) return R_TEMPORAL;
@@ -228,6 +242,12 @@ export function regionAt(x: number, y: number, z: number, depth: number): number
 // Fibre store + polyline utilities
 // ------------------------------------------------------------------------------------------------
 const K_TREE = 0, K_STREAM = 1, K_SHELL = 2, K_ROW = 3, K_SLICE = 4, K_WHISKER = 5;
+/**
+ * aB.z "pulse class" written per fibre: 1 cortical stroke, PULSE_TRACT interior tract / tree (both carry pulses; the
+ * renderer tells them apart to give deep red tracts their own weight), 0.5 base scan row (slow pulses), 0.25 slice
+ * streak, 0 glitch whisker.
+ */
+export const PULSE_TRACT = 0.875;
 interface Fibre { pts: Float32Array; region: number; bright: number; width: number; kind: number; pulse: number; }
 
 function chaikin(p: ArrayLike<number>): number[] {
@@ -269,6 +289,37 @@ function angular(p: ArrayLike<number>, seg: number, jit: number, rng: () => numb
     o.push(p[a] + jx * amp, p[a + 1] + jy * amp, p[a + 2] + jz * amp);
   }
   const l = (n - 1) * 3; o.push(p[l], p[l + 1], p[l + 2]);
+  return o;
+}
+/**
+ * Jagged re-draw of a uniformly sampled polyline: straight runs between corners every 2-4 samples, each interior
+ * corner pushed sideways by up to amp. Keeps the sample count and (roughly) the spacing.
+ */
+function jag(p: Float32Array, amp: number, rng: () => number): Float32Array {
+  const m = p.length / 3;
+  if (m < 4 || amp <= 0) return p;
+  const o = new Float32Array(p.length);
+  let a = 0, ax = p[0], ay = p[1], az = p[2];
+  o[0] = ax; o[1] = ay; o[2] = az;
+  while (a < m - 1) {
+    let b = Math.min(m - 1, a + 2 + Math.floor(rng() * 3));
+    if (m - 1 - b < 2) b = m - 1; // no stub at the end
+    let bx = p[b * 3], by = p[b * 3 + 1], bz = p[b * 3 + 2];
+    if (b < m - 1) {
+      const i = b * 3;
+      let tx = p[i + 3] - p[i - 3], ty = p[i + 4] - p[i - 2], tz = p[i + 5] - p[i - 1];
+      const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+      let jx = rng() - 0.5, jy = rng() - 0.5, jz = rng() - 0.5;
+      const jt = jx * tx + jy * ty + jz * tz; jx -= tx * jt; jy -= ty * jt; jz -= tz * jt;
+      const jl = Math.hypot(jx, jy, jz) || 1, s = (amp * (0.35 + rng() * 0.65)) / jl;
+      bx += jx * s; by += jy * s; bz += jz * s;
+    }
+    for (let k = a + 1; k <= b; k++) {
+      const t = (k - a) / (b - a);
+      o[k * 3] = ax + (bx - ax) * t; o[k * 3 + 1] = ay + (by - ay) * t; o[k * 3 + 2] = az + (bz - az) * t;
+    }
+    a = b; ax = bx; ay = by; az = bz;
+  }
   return o;
 }
 /** Uniform arc-length resampling with ~ds spacing (keeps endpoints). */
@@ -333,8 +384,8 @@ export function generateBrain(seedIn: number): BrainGeometry {
   const tier = (k: number, pHi: number): number => {
     const r = rng();
     if (r < pHi) return 0.6 + rng() * 0.35;
-    if (r < pHi + GEN.midGreyShare) return k * (0.17 + 0.17 * rng());
-    return k * (0.05 + 0.09 * rng());
+    if (r < pHi + GEN.midGreyShare) return k * (0.135 + 0.12 * rng());
+    return k * (0.04 + 0.065 * rng());
   };
 
   // ============================================================================================
@@ -470,7 +521,7 @@ export function generateBrain(seedIn: number): BrainGeometry {
       const dep = -sdCerebrum(pts[q], pts[q + 1], pts[q + 2]);
       const region = raggedRegion(pts[q], pts[q + 1], pts[q + 2], Math.min(0.2, Math.max(0, dep)), 0.03);
       const trunk = Math.min(1, size[n] / 40);
-      fibres.push({ pts, region, bright: Math.min(1, tier(GEN.tractGrey, 0.02) + trunk * 0.04), width: 1.0 + rng() * 0.25 + trunk * 0.15, kind: K_TREE, pulse: 1 });
+      fibres.push({ pts, region, bright: Math.min(1, tier(GEN.tractGrey, 0.02) + trunk * 0.04), width: 1.0 + rng() * 0.25 + trunk * 0.15, kind: K_TREE, pulse: PULSE_TRACT });
       made++;
     }
     counts.treeNodes = nn; counts.treeFibres = made;
@@ -616,7 +667,7 @@ export function generateBrain(seedIn: number): BrainGeometry {
           const q = (rng() < 0.5 ? 0 : m - 1) * 3;
           region = raggedRegion(pts[q], pts[q + 1], pts[q + 2], 0.05, 0.03);
         }
-        fibres.push({ pts, region, bright: tier(GEN.tractGrey, 0.03), width: 1.0 + rng() * 0.3, kind: K_STREAM, pulse: 1 });
+        fibres.push({ pts, region, bright: tier(GEN.tractGrey, 0.03), width: 1.0 + rng() * 0.3, kind: K_STREAM, pulse: PULSE_TRACT });
         made++;
       }
     }
@@ -689,11 +740,15 @@ export function generateBrain(seedIn: number): BrainGeometry {
     let made = 0, forks = 0;
     const addStroke = (level: number, isFork: boolean, bright: number, width: number, kind: number): Float32Array | null => {
       if (stroke.length < 12) return null;
-      const pts = resample(stroke, 0.017);
+      // shell strokes are jagged (straight runs between nudged corners), like the reference's hand-drawn strokes
+      const pts = kind === K_SHELL ? jag(resample(stroke, 0.017), GEN.jagShell, rng) : resample(stroke, 0.017);
       const m = pts.length / 3, q = Math.floor(m / 2) * 3;
-      const region = kind === K_SLICE
+      let region = kind === K_SLICE
         ? raggedRegion(pts[q], pts[q + 1], pts[q + 2], -level, 0.02)
         : raggedRegion(pts[q], pts[q + 1], pts[q + 2], -level, 0.03);
+      // the medial walls are seen edge-on from the front / back: if they all belonged to the limbic core its red
+      // would gather in a midline column. Most go to the lobe they lie in; the core owns the deep tract runs instead
+      if (region === R_LIMBIC && kind === K_SHELL && rng() < 0.85) region = cortexAt(pts[q], pts[q + 1], pts[q + 2]);
       fibres.push({ pts, region, bright, width, kind, pulse: kind === K_SLICE ? 0.25 : 1 });
       if (!isFork && kind === K_SHELL && level > -0.02) {
         gradOf(sdCerebrum, pts[q], pts[q + 1], pts[q + 2]);
@@ -814,7 +869,7 @@ export function generateBrain(seedIn: number): BrainGeometry {
         const j = Math.min(end, i + dl);
         if (rng() < cover && j - i >= 2) {
           const raw: number[] = [];
-          for (let q = i; q <= j; q++) { const w = q % N; raw.push(rx[w], y, rz[w]); if (scale === 1 && rng() < 0.012 / stepLen * 0.3) basePts.push(rx[w], y, rz[w]); }
+          for (let q = i; q <= j; q++) { const w = q % N; raw.push(rx[w], y, rz[w]); if (rng() < 0.015) basePts.push(rx[w], y, rz[w]); }
           const pts = resample(raw, 0.03);
           const hi2 = rng() < 0.05;
           fibres.push({ pts, region: R_CEREBELLUM, bright: (hi2 ? 0.45 + rng() * 0.3 : bmin + rng() * bspan) * fade, width: 0.9 + rng() * 0.25, kind: K_ROW, pulse: 0.5 });
@@ -824,18 +879,48 @@ export function generateBrain(seedIn: number): BrainGeometry {
       }
     };
     const RS = GEN.rowSpacing;
-    // cerebellum rows
-    for (let y = -0.47; y > -0.92; y -= RS) {
-      ring(sdCerebellum, 0, y, -0.4, 1, 0.86, 0.16, 0.24, 1);
-      ring(sdCerebellum, 0, y, -0.4, 0.62, 0.24, 0.06, 0.1, 1);
+    // cerebellum rows: a wide block, like the reference's scan slab. Each row is the outline of the cerebellum
+    // together with the underside of the occipital / temporal lobes above it (a rounded slab: widest at the top,
+    // narrowing downwards), drawn as long, nearly continuous dashes of even brightness with beads on them
+    const NS = 160;
+    const sx = new Float32Array(NS + 1), sz = new Float32Array(NS + 1);
+    const Y_TOP = -0.47, Y_BOT = -0.87;
+    for (let y = Y_TOP; y > Y_BOT - 1e-6; y -= RS) {
+      const t = (Y_TOP - y) / (Y_TOP - Y_BOT);
+      const hx = 0.64 - 0.17 * t * t, hz = 0.52 - 0.13 * t * t, zc = -0.34 - 0.04 * t, e = 2 / 2.4;
+      for (let i = 0; i < NS; i++) {
+        const a = (i / NS) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        sx[i] = hx * Math.sign(ca) * Math.pow(Math.abs(ca), e);
+        sz[i] = zc + hz * Math.sign(sa) * Math.pow(Math.abs(sa), e);
+      }
+      sx[NS] = sx[0]; sz[NS] = sz[0];
+      let per = 0;
+      for (let i = 0; i < NS; i++) per += Math.hypot(sx[i + 1] - sx[i], sz[i + 1] - sz[i]);
+      const stepLen = per / NS, edge = t > 0.9;
+      let i = Math.floor(rng() * 8);
+      const end = NS + i;
+      while (i < end) {
+        const j = Math.min(end, i + Math.max(3, Math.round((0.16 + rng() * 0.42) / stepLen)));
+        if (rng() < 0.95) {
+          const raw: number[] = [];
+          for (let q = i; q <= j; q++) {
+            const w = q % NS; raw.push(sx[w], y, sz[w]);
+            if (rng() < (edge ? 0.1 : 0.04)) basePts.push(sx[w], y, sz[w]);
+          }
+          const hi = rng() < 0.03;
+          fibres.push({ pts: resample(raw, 0.03), region: R_CEREBELLUM, bright: hi ? 0.45 + rng() * 0.3 : (edge ? 0.2 : 0.15) + rng() * 0.08, width: 0.9 + rng() * 0.2, kind: K_ROW, pulse: 0.5 });
+          dashes++;
+        }
+        i = j + Math.max(1, Math.round((0.008 + rng() * 0.03) / stepLen));
+      }
       rows++;
     }
-    // stem rows: a narrow column of short dashes that tapers and fades out
-    for (let y = -0.52; y > -1.05; y -= RS) {
+    // stem rows: a narrow column of short dashes below the block that tapers and fades out (ref_010)
+    for (let y = -0.84; y > -1.1; y -= RS) {
       const t = (-0.26 - y) / STEM_LEN;
-      const fade = y > -0.88 ? 0.8 : Math.max(0, 1 - (-0.88 - y) / 0.17) * 0.85 + 0.05;
-      ring(sdStem, 0, y, -0.13 - 0.19 * t, 1, 0.7, 0.1, 0.2, fade);
-      if (y < -0.88) rows++;
+      const fade = y > -0.9 ? 0.85 : Math.max(0, 1 - (-0.9 - y) / 0.2) * 0.8 + 0.06;
+      ring(sdStem, 0, y, -0.13 - 0.19 * t, 1, 0.7, 0.11, 0.2, fade);
+      if (y < Y_BOT) rows++;
     }
     counts.baseRows = rows; counts.baseDashes = dashes;
     // cerebellum anchors (surface points with normals)
@@ -849,45 +934,93 @@ export function generateBrain(seedIn: number): BrainGeometry {
   }
 
   // ============================================================================================
-  // 5. Assemble ribbon mesh
-  // ============================================================================================
-  let totalPts = 0;
-  for (const f of fibres) totalPts += f.pts.length / 3;
-  const NV = totalPts * 2;
-  const position = new Float32Array(NV * 3), tangent = new Float32Array(NV * 3), aA = new Float32Array(NV * 4), aB = new Float32Array(NV * 3);
-  const index = new Uint32Array((totalPts - fibres.length) * 6);
-  const litLists: number[][] = []; for (let r = 0; r < REGIONS; r++) litLists.push([]);
-  const fibreLit = new Float32Array(fibres.length);
-  let v = 0, ii = 0;
-  for (let fi = 0; fi < fibres.length; fi++) {
-    const f = fibres[fi], p = f.pts, m = p.length / 3;
-    const seed = rng() * 0.999, litRand = rng() * 0.998;
-    fibreLit[fi] = litRand; litLists[f.region].push(litRand);
-    const L = polyLength(p);
-    let s = 0;
-    for (let i = 0; i < m; i++) {
-      const a = i * 3, pa = Math.max(0, i - 1) * 3, pb = Math.min(m - 1, i + 1) * 3;
-      let tx = p[pb] - p[pa], ty = p[pb + 1] - p[pa + 1], tz = p[pb + 2] - p[pa + 2];
-      const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l;
-      if (i > 0) s += Math.hypot(p[a] - p[a - 3], p[a + 1] - p[a - 2], p[a + 2] - p[a - 1]);
-      for (let side = -1; side <= 1; side += 2) {
-        position[v * 3] = p[a]; position[v * 3 + 1] = p[a + 1]; position[v * 3 + 2] = p[a + 2];
-        tangent[v * 3] = tx; tangent[v * 3 + 1] = ty; tangent[v * 3 + 2] = tz;
-        aA[v * 4] = side * (1 + seed); aA[v * 4 + 1] = s; aA[v * 4 + 2] = L; aA[v * 4 + 3] = f.region + litRand;
-        aB[v * 3] = f.bright; aB[v * 3 + 1] = f.width; aB[v * 3 + 2] = f.pulse;
-        v++;
-      }
-      if (i > 0) { const b = v - 4; index[ii++] = b; index[ii++] = b + 1; index[ii++] = b + 2; index[ii++] = b + 1; index[ii++] = b + 3; index[ii++] = b + 2; }
-    }
-  }
-
-  // ============================================================================================
-  // 6. Dots: on fibres, on the shell, a sparse halo outside, and along the base rows
+  // 5. Assemble ribbon mesh. Cortical strokes and tracts are drawn BROKEN: runs of a few samples separated by
+  //    black gaps (short beaded strokes, like the reference), with a bead (bright dot) at some run ends. All runs of
+  //    a fibre share its seed, lit rank and arc-length coordinates, so pulses still travel the whole fibre. A tract
+  //    run deep in the white matter may belong to the limbic core, which spreads the core's red through the volume
+  //    instead of stacking it on the midline.
   // ============================================================================================
   const dp: number[] = [], da: number[] = [];
   const pushDot = (x: number, y: number, z: number, size: number, bright: number, region: number, litRand: number): void => {
     dp.push(x, y, z); da.push(size, bright, region + litRand, rng());
   };
+  const runF: number[] = [], runA: number[] = [], runB: number[] = [], runR: number[] = [];
+  const litLists: number[][] = []; for (let r = 0; r < REGIONS; r++) litLists.push([]);
+  const fibreLit = new Float32Array(fibres.length), fibreSeed = new Float32Array(fibres.length);
+  let totalPts = 0, totalSegs = 0;
+  for (let fi = 0; fi < fibres.length; fi++) {
+    const f = fibres[fi], p = f.pts, m = p.length / 3;
+    const seed = rng() * 0.999, litRand = rng() * 0.998;
+    fibreSeed[fi] = seed; fibreLit[fi] = litRand;
+    const shell = f.kind === K_SHELL, tract = f.kind === K_TREE || f.kind === K_STREAM;
+    let mask = 0;
+    const addRun = (a: number, b: number, region: number): void => {
+      runF.push(fi); runA.push(a); runB.push(b); runR.push(region);
+      totalPts += b - a + 1; totalSegs += b - a; mask |= 1 << region;
+    };
+    if ((!shell && !tract) || m < 5) addRun(0, m - 1, f.region);
+    else {
+      const rMin = shell ? GEN.shellRunMin : GEN.tractRunMin, rSpan = shell ? GEN.shellRunSpan : GEN.tractRunSpan;
+      const gMin = shell ? GEN.shellGapMin : GEN.tractGapMin, gSpan = shell ? GEN.shellGapSpan : GEN.tractGapSpan;
+      let a = rng() < 0.5 ? 0 : Math.floor(rng() * (gMin + gSpan + 1));
+      while (a < m - 2) {
+        let b = Math.min(m - 1, a + rMin + Math.floor(rng() * (rSpan + 1)));
+        if (m - 1 - b < 3) b = m - 1;
+        let region = f.region;
+        if (tract) {
+          const c = ((a + b) >> 1) * 3;
+          if (-sdCerebrum(p[c], p[c + 1], p[c + 2]) > GEN.limbicDepth && rng() < GEN.limbicShare) {
+            region = R_LIMBIC;
+            // the core's red reads as short strokes scattered through the white matter (like the reference end-on)
+            b = Math.min(b, a + 4 + Math.floor(rng() * 8));
+          }
+        }
+        addRun(a, b, region);
+        if (rng() < (shell ? GEN.beadShell : GEN.beadTract)) {
+          const e = (rng() < 0.5 ? a : b) * 3;
+          pushDot(p[e], p[e + 1], p[e + 2], 1.2 + rng() * 0.9, Math.min(0.85, 0.12 + f.bright * 1.5 + rng() * 0.15), region, litRand);
+        }
+        a = b + gMin + Math.floor(rng() * (gSpan + 1));
+      }
+    }
+    // a fibre counts once per region it has runs in (litFibreCount <= fibreCount always)
+    for (let r = 0; r < REGIONS; r++) if (mask & (1 << r)) litLists[r].push(litRand);
+  }
+  const NV = totalPts * 2;
+  const position = new Float32Array(NV * 3), tangent = new Float32Array(NV * 3), aA = new Float32Array(NV * 4), aB = new Float32Array(NV * 3);
+  const index = new Uint32Array(totalSegs * 6);
+  let v = 0, ii = 0;
+  {
+    let arc = new Float32Array(0), arcOf = -1, L = 0;
+    for (let k = 0; k < runF.length; k++) {
+      const fi = runF[k], f = fibres[fi], p = f.pts, m = p.length / 3;
+      if (arcOf !== fi) {
+        // arc length of every sample of the whole fibre
+        arcOf = fi; arc = new Float32Array(m);
+        for (let i = 1; i < m; i++) arc[i] = arc[i - 1] + Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2], p[i * 3 + 2] - p[i * 3 - 1]);
+        L = arc[m - 1];
+      }
+      const seed = fibreSeed[fi], reg = runR[k] + fibreLit[fi];
+      for (let i = runA[k]; i <= runB[k]; i++) {
+        const a = i * 3, pa = Math.max(0, i - 1) * 3, pb = Math.min(m - 1, i + 1) * 3;
+        let tx = p[pb] - p[pa], ty = p[pb + 1] - p[pa + 1], tz = p[pb + 2] - p[pa + 2];
+        const l = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l;
+        for (let side = -1; side <= 1; side += 2) {
+          position[v * 3] = p[a]; position[v * 3 + 1] = p[a + 1]; position[v * 3 + 2] = p[a + 2];
+          tangent[v * 3] = tx; tangent[v * 3 + 1] = ty; tangent[v * 3 + 2] = tz;
+          aA[v * 4] = side * (1 + seed); aA[v * 4 + 1] = arc[i]; aA[v * 4 + 2] = L; aA[v * 4 + 3] = reg;
+          aB[v * 3] = f.bright; aB[v * 3 + 1] = f.width; aB[v * 3 + 2] = f.pulse;
+          v++;
+        }
+        if (i > runA[k]) { const b = v - 4; index[ii++] = b; index[ii++] = b + 1; index[ii++] = b + 2; index[ii++] = b + 1; index[ii++] = b + 3; index[ii++] = b + 2; }
+      }
+    }
+  }
+  counts.runs = runF.length; counts.beads = dp.length / 3;
+
+  // ============================================================================================
+  // 6. Dots: on fibres, a dotted rim on the cortical surface, a sparse halo outside, and beads on the base rows
+  // ============================================================================================
   {
     const nf = fibres.length;
     for (let k = 0; k < GEN.dotsOnFibres; k++) {
@@ -900,17 +1033,23 @@ export function generateBrain(seedIn: number): BrainGeometry {
       pushDot(f.pts[i], f.pts[i + 1], f.pts[i + 2], big ? 1.9 + rng() * 0.7 : 1.0 + rng() * 0.7, big ? 0.6 + rng() * 0.4 : 0.18 + rng() * 0.4, f.region, fibreLit[fi]);
     }
     const ns = surfPts.length / 6;
-    for (let k = 0; k < GEN.dotsShell + GEN.dotsHalo && ns > 0; k++) {
-      const halo = k >= GEN.dotsShell;
+    // shell dots (around the surface), rim dots (on it: edge-on at the silhouette they pile up into the reference's
+    // beaded contour), halo dots (just outside)
+    const nShell = GEN.dotsShell, nRim = nShell + GEN.dotsRim, nAll = nRim + GEN.dotsHalo;
+    for (let k = 0; k < nAll && ns > 0; k++) {
+      const halo = k >= nRim, rim = !halo && k >= nShell;
       const i = Math.floor(rng() * ns) * 6;
       const j = 0.045;
       let x = surfPts[i] + gauss() * j, y = surfPts[i + 1] + gauss() * j, z = surfPts[i + 2] + gauss() * j;
       const d = sdCerebrum(x, y, z); gradOf(sdCerebrum, x, y, z);
-      const off = halo ? 0.025 + rng() * 0.07 : -0.012 + rng() * 0.03;
+      const off = halo ? 0.025 + rng() * 0.07 : rim ? -0.002 - rng() * 0.008 : -0.012 + rng() * 0.03;
       x -= gnx * (d - off); y -= gny * (d - off); z -= gnz * (d - off);
       if (halo && Math.abs(x) < 0.12) continue;
+      if (rim && Math.abs(x) < 0.06 && rng() < 0.7) continue; // keep the fissure's medial walls clean
       const region = regionAt(x + gauss() * 0.04, y + gauss() * 0.04, z + gauss() * 0.04, 0);
-      pushDot(x, y, z, halo ? 0.9 + rng() * 0.6 : 1.0 + rng() * 0.9, halo ? 0.12 + rng() * 0.25 : 0.16 + rng() * 0.5, region, halo ? 0.5 + rng() * 0.49 : rng() * 0.998);
+      const size = halo ? 0.9 + rng() * 0.6 : rim ? 1.0 + rng() * 0.8 : 1.0 + rng() * 0.9;
+      const bright = halo ? 0.12 + rng() * 0.25 : rim ? 0.15 + rng() * 0.36 : 0.16 + rng() * 0.45;
+      pushDot(x, y, z, size, bright, region === R_LIMBIC ? cortexAt(x, y, z) : region, halo ? 0.5 + rng() * 0.49 : rng() * 0.998);
     }
     const nb = basePts.length / 3;
     for (let k = 0; k < GEN.dotsBase && nb > 0; k++) {
@@ -942,7 +1081,7 @@ export function generateBrain(seedIn: number): BrainGeometry {
   return {
     position, tangent, aA, aB, index,
     pointPos: Float32Array.from(dp), pointA: Float32Array.from(da),
-    fibreCount: fibres.length, ribbonVertices: NV, pointCount: dp.length / 3,
+    fibreCount: litLists.reduce((n, l) => n + l.length, 0), ribbonVertices: NV, pointCount: dp.length / 3,
     regionLitRand, anchors, hull: hullPoints(96), counts, genMs: t1 - t0,
   };
 }

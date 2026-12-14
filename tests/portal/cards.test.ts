@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION_QUIET_MS, CONFIRM_DELAY_MS, actionClickOk, confirmClickOk, tabFromKey } from '../../portal/src/hud/cards';
+import {
+  ACTION_QUIET_MS, CANCEL_QUIET_MS, CONFIRM_DELAY_MS, actionClickOk, confirmClickOk, isKeyboardClick, tabFromKey,
+} from '../../portal/src/hud/cards';
 
 describe('portal/cards: guardas de clique', () => {
   it('ação: só vale clique simples, e não logo depois de o cartão mudar', () => {
@@ -11,6 +13,41 @@ describe('portal/cards: guardas de clique', () => {
     const quietUntil = t + ACTION_QUIET_MS;
     expect(actionClickOk(1, t + ACTION_QUIET_MS - 1, quietUntil)).toBe(false);
     expect(actionClickOk(1, t + ACTION_QUIET_MS, quietUntil)).toBe(true);
+  });
+
+  it('a espera depois de uma ação cobre um toque duplo lento no celular (até quase 1 s)', () => {
+    expect(ACTION_QUIET_MS).toBe(1000);
+    const t = 10_000;
+    const quietUntil = t + ACTION_QUIET_MS;
+    for (const gap of [120, 400, 650, 900, 999]) expect(actionClickOk(1, t + gap, quietUntil)).toBe(false);
+    expect(actionClickOk(1, t + 1500, quietUntil)).toBe(true); // um toque de propósito, depois de ler o cartão novo
+  });
+
+  it('teclado: detail 0 que não veio repassado pelo rótulo; não espera, mas o duplo clique continua barrado', () => {
+    expect(isKeyboardClick(0)).toBe(true);
+    expect(isKeyboardClick(0, false)).toBe(true);
+    expect(isKeyboardClick(0, true)).toBe(false); // o rótulo repassou o clique do ponteiro ao disco
+    expect(isKeyboardClick(1)).toBe(false);
+    expect(isKeyboardClick(2)).toBe(false);
+    const t = 10_000;
+    const quietUntil = t + ACTION_QUIET_MS;
+    // Enter, Tab, Tab, Enter em ~300 ms: o segundo Enter vale
+    expect(actionClickOk(0, t + 300, quietUntil, isKeyboardClick(0))).toBe(true);
+    // o mesmo instante pelo rótulo (ponteiro repassado) não vale
+    expect(actionClickOk(0, t + 300, quietUntil, isKeyboardClick(0, true))).toBe(false);
+    expect(actionClickOk(1, t + 300, quietUntil, isKeyboardClick(1))).toBe(false);
+    expect(actionClickOk(2, t + 5_000, 0, true)).toBe(false);
+  });
+
+  it('"Cancelar" aceita um toque antes de a confirmação aceitar', () => {
+    expect(CANCEL_QUIET_MS).toBeGreaterThan(0);
+    expect(CANCEL_QUIET_MS).toBeLessThanOrEqual(CONFIRM_DELAY_MS);
+    expect(CANCEL_QUIET_MS).toBeLessThan(ACTION_QUIET_MS);
+    const armedAt = 5_000;
+    const quietUntil = armedAt + CANCEL_QUIET_MS;
+    expect(actionClickOk(1, armedAt + 100, quietUntil)).toBe(false); // o resto do toque duplo que armou
+    expect(actionClickOk(1, armedAt + CONFIRM_DELAY_MS, quietUntil)).toBe(true);
+    expect(confirmClickOk(1, armedAt + CONFIRM_DELAY_MS, armedAt)).toBe(true);
   });
 
   it('confirmação de apagar: só clique simples e só depois da espera', () => {
