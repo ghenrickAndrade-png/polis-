@@ -1,6 +1,6 @@
 /**
- * Decisões de arranjo da tela, sem DOM (testadas): quando usar o arranjo de tela estreita e como
- * encaixar o cérebro num pedaço livre da janela.
+ * Decisões de arranjo da tela, sem DOM (testadas): quando usar o arranjo de tela estreita, como
+ * encaixar o cérebro num pedaço livre da janela e onde fica na tela uma placa girada em 3D (a barra que balança).
  */
 
 /**
@@ -36,6 +36,36 @@ export function fitFraming(w: number, h: number, free: Box, margin = 0.92): Fram
     offsetX: (free.left + fw / 2) / w - 0.5,
     offsetY: (free.top + fh / 2) / h - 0.5 - BRAIN_BOX.cy * scale,
   };
+}
+
+/**
+ * Caixa na tela de um retângulo de `w` × `h` px com o centro em (`cx`, `cy`), girado em volta do próprio centro como
+ * no CSS `perspective(d) rotateX(rx) rotateY(ry) rotateZ(rz)` (graus; o z positivo vem para quem olha e cresce na
+ * perspectiva): a caixa dos quatro cantos projetados, a mesma do `getBoundingClientRect`. Escreve em `out` e o devolve.
+ */
+export function tiltedBox(cx: number, cy: number, w: number, h: number, rx: number, ry: number, rz: number, d: number, out: Box = { left: 0, top: 0, right: 0, bottom: 0 }): Box {
+  const k = Math.PI / 180;
+  const cX = Math.cos(rx * k), sX = Math.sin(rx * k);
+  const cY = Math.cos(ry * k), sY = Math.sin(ry * k);
+  const cZ = Math.cos(rz * k), sZ = Math.sin(rz * k);
+  out.left = out.top = Infinity;
+  out.right = out.bottom = -Infinity;
+  for (let c = 0; c < 4; c++) {
+    const x = (c & 1 ? 0.5 : -0.5) * w;
+    const y = (c & 2 ? 0.5 : -0.5) * h;
+    // a lista do CSS age no ponto da direita para a esquerda: rotateZ, rotateY, rotateX e a perspectiva
+    const x1 = x * cZ - y * sZ, y1 = x * sZ + y * cZ;
+    const z2 = -x1 * sY;
+    const y3 = y1 * cX - z2 * sX, z3 = y1 * sX + z2 * cX;
+    // um canto atrás de quem olha não acontece com os ângulos do balanço; o limite só evita dividir por zero
+    const q = d / Math.max(d * 0.05, d - z3);
+    const px = cx + x1 * cY * q, py = cy + y3 * q;
+    if (px < out.left) out.left = px;
+    if (px > out.right) out.right = px;
+    if (py < out.top) out.top = py;
+    if (py > out.bottom) out.bottom = py;
+  }
+  return out;
 }
 
 /** Cartões da jornada e o "sobre": com um deles aberto no palco, a Leitura sai. */

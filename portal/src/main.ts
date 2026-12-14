@@ -18,7 +18,7 @@ import { ReadoutPanel } from './hud/readout';
 import { SignalPanel } from './hud/signal';
 import { SynapsesPanel } from './hud/synapses';
 import { Topbar } from './hud/topbar';
-import { fitFraming, isCompact, shownParts } from './layout';
+import { fitFraming, isCompact, shownParts, tiltedBox, type Box } from './layout';
 import * as S from './state';
 import { computeStats, fmtDeg, fmtNum, formatAgo, pad3, regionLevels, regionSignalCounts } from './stats';
 import { STORAGE_KEY, Store } from './storage';
@@ -425,6 +425,8 @@ let compact = false;
 /** canto do canvas do cérebro na janela: medido no layout, não a cada quadro */
 let canvasX = 0;
 let canvasY = 0;
+/** unidade do HUD (--u) em px */
+let unitPx = 1;
 // a mesma condição do CSS que troca o trilho de painéis pela faixa de números
 const shortQuery = typeof matchMedia === 'function' ? matchMedia('(max-height: 520px)') : null;
 
@@ -436,6 +438,9 @@ const roShown = { turn: NaN, tilt: NaN, zoom: NaN, lights: NaN };
 /** paralaxe escrita por último em --px/--py, em milésimos (NaN = escrever de novo) */
 let pxKey = NaN;
 let pyKey = NaN;
+/** paralaxe que está no CSS agora (-1..1): o vidro que os rótulos evitam anda com ela */
+let pxNow = 0;
+let pyNow = 0;
 /**
  * Acompanha o que o CSS esconde (`shownParts`, com as mesmas condições): os painéis escondidos não desenham
  * nem escrevem a cada quadro. Se o foco estava num controle que some, ele passa para o cartão (ou a nota),
@@ -470,6 +475,7 @@ function layout() {
   labelPause();
   const u = compact ? Math.min(w / 400, hgt / 760) : Math.min(w / 1080, hgt / 608);
   const unit = Math.max(0.82, u);
+  unitPx = unit;
   root.style.setProperty('--u', `${unit.toFixed(4)}px`);
   callout.setUnit(unit);
   brain.resize();
@@ -477,6 +483,12 @@ function layout() {
   canvasX = cr.left;
   canvasY = cr.top;
   syncHidden();
+  fitBrain(w, hgt, side);
+  measureChrome();
+}
+
+/** Enquadramento do cérebro: no palco, o de sempre; nas telas estreitas, no espaço que a barra, os painéis e o cartão deixam. */
+function fitBrain(w: number, hgt: number, side: boolean) {
   if (!compact) {
     brain.setFraming({ scale: 1, offsetX: 0, offsetY: -0.012 });
     return;
@@ -505,6 +517,165 @@ function layout() {
 }
 window.addEventListener('resize', layout);
 window.visualViewport?.addEventListener('resize', layout);
+
+// ————————————————————————————————————————————————— vidro que os rótulos evitam
+/**
+ * Um pedaço de vidro: a caixa sem a paralaxe (`fx`, `fy`: px por unidade de --px/--py), onde ele está agora (`now`) e
+ * o lugar que ocupa até onde ainda vai (`ahead`). Só a barra balança (`sway`): nos outros, `ahead` é a própria `now`.
+ */
+interface Chrome { base: Box; fx: number; fy: number; sway: boolean; now: Box; ahead: Box }
+const chrome: Chrome[] = [];
+/** a perspectiva do balanço da barra (o `perspective()` dela no CSS) */
+const BAR_PERSPECTIVE = 900;
+/** a barra no balanço para onde a mola puxa (rascunho reaproveitado a cada quadro) */
+const barAim: Box = { left: 0, top: 0, right: 0, bottom: 0 };
+
+/**
+ * Quanto a subida da entrada (`rise`, que anda no `translate`) ainda desloca `el` agora, em px para baixo: a dele e a
+ * dos pais dentro do HUD (os links do rodapé sobem com ele). Fora dela (acabada, ou sem ela) é 0: nenhum elemento com
+ * a subida usa o `translate` para outra coisa.
+ */
+function riseOffset(el: Element): number {
+  let y = 0;
+  for (let n: Element | null = el; n && n !== hud; n = n.parentElement) {
+    const cs = getComputedStyle(n);
+    if (!cs.animationName.split(',').some((a) => a.trim() === 'rise')) continue;
+    const t = cs.translate;
+    if (t && t !== 'none') y += parseFloat(t.split(' ')[1] ?? '0') || 0;
+  }
+  return y;
+}
+
+/**
+ * Guarda a caixa de um elemento em px da camada dos rótulos, sem a paralaxe de agora (`fx`, `fy`: px por unidade
+ * de --px/--py) e com `pad` de folga em volta. Medida no meio da subida da entrada (a bússola que volta ao palco
+ * depois do celular, as colunas ao abrir a página), a caixa vai de onde ele está até onde para: o caminho todo
+ * fica vidro até o `animationend`, que mede de novo.
+ */
+function addChrome(el: Element, fx = 0, fy = 0, pad = 0, padY = pad) {
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 || r.height <= 0) return;
+  const dx = fx * pxNow + canvasX;
+  const dy = fy * pyNow + canvasY;
+  const rise = riseOffset(el);
+  const now = { left: r.left - dx - pad, top: r.top - dy - padY - Math.max(0, rise), right: r.right - dx + pad, bottom: r.bottom - dy + padY - Math.min(0, rise) };
+  chrome.push({ base: { ...now }, fx, fy, sway: false, now, ahead: now });
+}
+
+/**
+ * A barra superior entra pela caixa do layout, que ignora o transform e o translate (sem o balanço, a paralaxe e a
+ * subida da entrada), centrada como o translateX(-50%) a deixa. No meio da subida (ao abrir a página), a caixa desce
+ * até onde a barra está, como em `addChrome`. O balanço (`sway`) e a paralaxe entram em `placeChrome`.
+ */
+function addBar(hudLeft: number, hudTop: number, sway: boolean, fx: number, fy: number) {
+  const el = topbar.el;
+  if (el.offsetWidth <= 0 || el.offsetHeight <= 0) return;
+  // os valores usados do layout, com a fração (os offset* vêm arredondados); a barra é filha direta do HUD
+  const cs = getComputedStyle(el);
+  const w = parseFloat(cs.width);
+  const hh = parseFloat(cs.height);
+  const left = hudLeft + parseFloat(cs.left) - w / 2 - canvasX;
+  const top = hudTop + parseFloat(cs.top) - canvasY;
+  const rise = riseOffset(el);
+  const base = { left, top: top + Math.min(0, rise), right: left + w, bottom: top + hh + Math.max(0, rise) };
+  chrome.push({ base, fx, fy, sway, now: { ...base }, ahead: { ...base } });
+}
+
+/**
+ * Põe o vidro onde a paralaxe de agora o deixa e a barra onde o balanço a leva, sem ler o layout (vale a cada quadro).
+ * A barra gira em volta do centro com a perspectiva do CSS (`tiltedBox`): `now` é a caixa dela agora e `ahead` junta a
+ * do balanço para onde a mola puxa, para os rótulos saírem antes de ela chegar (no começo de um arrasto, na volta).
+ */
+function placeChrome() {
+  for (const c of chrome) {
+    const dx = c.fx * pxNow;
+    const dy = c.fy * pyNow;
+    const b = c.base;
+    const now = c.now;
+    if (!c.sway) {
+      now.left = b.left + dx;
+      now.right = b.right + dx;
+      now.top = b.top + dy;
+      now.bottom = b.bottom + dy;
+      continue;
+    }
+    const cx = (b.left + b.right) / 2 + dx;
+    const cy = (b.top + b.bottom) / 2 + dy;
+    const w = b.right - b.left;
+    const hh = b.bottom - b.top;
+    tiltedBox(cx, cy, w, hh, topbar.tiltX, topbar.tiltY, topbar.tiltZ, BAR_PERSPECTIVE, now);
+    tiltedBox(cx, cy, w, hh, topbar.aimX, topbar.aimY, topbar.aimZ, BAR_PERSPECTIVE, barAim);
+    // 1 px de folga: os ângulos vão para o CSS arredondados
+    now.left -= 1; now.top -= 1; now.right += 1; now.bottom += 1;
+    const a = c.ahead;
+    a.left = Math.min(now.left, barAim.left - 1);
+    a.top = Math.min(now.top, barAim.top - 1);
+    a.right = Math.max(now.right, barAim.right + 1);
+    a.bottom = Math.max(now.bottom, barAim.bottom + 1);
+  }
+}
+
+/**
+ * Vidro do HUD à vista, que os rótulos de dentro do cérebro evitam (para nenhum texto ficar meio por baixo dele): no
+ * palco a barra, os painéis, a bússola, o botão de zoom e os links do rodapé; nas telas estreitas a barra, o trilho de
+ * painéis e o rodapé; e o cartão ou a nota, quando abertos. O que está à vista sai de `shownParts` (as mesmas condições
+ * do CSS); o que sai esmaecendo continua vidro até sumir de vez (o `visibility: hidden` do fim do esmaecer; o
+ * `transitionend` dele mede de novo). Medido no layout, quando um deles muda de tamanho (ResizeObserver) e quando
+ * acaba de subir ao entrar (`animationend`), nunca a cada quadro. A paralaxe move a barra e as colunas alguns px com
+ * o ponteiro, e a barra ainda balança com o giro: a caixa fica guardada sem os dois e anda junto (`placeChrome`). Sem
+ * movimento (a preferência do sistema), o CSS não aplica nem a paralaxe nem o balanço, e o vidro também não.
+ */
+function measureChrome() {
+  const b = document.body;
+  const view = b.dataset.view ?? '';
+  const note = b.classList.contains('has-note');
+  const shown = shownParts(compact, view, note);
+  const u = unitPx;
+  const moving = !compact && !reduced;
+  const leaving = (e: Element) => getComputedStyle(e).visibility !== 'hidden';
+  chrome.length = 0;
+  const hr = hud.getBoundingClientRect();
+  // os mesmos fatores do CSS: a barra anda 8u × 4u com a paralaxe, as colunas 6u × 3u
+  addBar(hr.left, hr.top, moving, moving ? u * -8 : 0, moving ? u * -4 : 0);
+  if (compact) {
+    for (const e of [rail, dock]) if (shown.gone !== 'rail-dock' || leaving(e)) addChrome(e);
+  } else {
+    const f = moving ? u : 0;
+    const cols: Element[] = [compass.el];
+    if (shown.left || leaving(synapses.el)) cols.push(synapses.el, signal.el);
+    if (shown.readout || leaving(readout.el)) cols.push(readout.el);
+    for (const e of cols) addChrome(e, f * -6, f * -3);
+    if (shown.gone !== 'zoom' || leaving(zoomBtn)) addChrome(zoomBtn);
+    for (const e of [playLink, aboutBtn, pauseBtn]) addChrome(e);
+  }
+  // o cartão e a nota entram subindo 10u: a folga cobre o caminho
+  const card = view !== 'none' ? cards.el.querySelector('.card') : null;
+  if (card) addChrome(card, 0, 0, 0, u * 10);
+  if (note) addChrome(cards.noteEl, 0, 0, 0, u * 10);
+  placeChrome();
+  const bounds = { left: -canvasX, top: -canvasY, right: window.innerWidth - canvasX, bottom: window.innerHeight - canvasY };
+  labels3d.setObstacles(chrome.map((c) => c.ahead), bounds, chrome.map((c) => c.now));
+}
+// o vidro que sai esmaecendo (as colunas com a nota, a Leitura e o botão de zoom com um cartão, o trilho no celular)
+// some de vez no fim: mede de novo
+hud.addEventListener('transitionend', (e) => { if (e.propertyName === 'visibility') measureChrome(); });
+// o vidro que entra subindo (`rise` na barra, nas colunas, na bússola e no rodapé; `card-in` no cartão e na nota) pode
+// ter sido medido no meio do caminho: quando ele para, mede de novo, já parado (nada mais mediria sem a janela mudar)
+hud.addEventListener('animationend', (e) => { if (e.animationName === 'rise' || e.animationName === 'card-in') measureChrome(); });
+// o vidro muda de tamanho sem mudar a janela (fontes carregadas, o texto da pausa, a nota que abre): mede de novo.
+// O cartão é refeito a cada desenho: o observador passa para o novo
+const chromeWatch = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measureChrome()) : null;
+let watchedCard: Element | null = null;
+if (chromeWatch) {
+  for (const e of [topbar.el, synapses.el, signal.el, readout.el, compass.el, zoomBtn, playLink, aboutBtn, pauseBtn, rail, dock, cards.noteEl]) chromeWatch.observe(e);
+  new MutationObserver(() => {
+    const c = cards.el.querySelector('.card');
+    if (c === watchedCard) return;
+    if (watchedCard) chromeWatch.unobserve(watchedCard);
+    watchedCard = c;
+    if (c) chromeWatch.observe(c);
+  }).observe(cards.el, { childList: true });
+}
 
 // ————————————————————————————————————————————————— laço
 let clock = 0;
@@ -601,7 +772,6 @@ function frame(ms: number) {
   if (cursor !== null) canvas.style.cursor = cursor;
   brain.setActiveRegion(focus);
   signal.setRegionName(focus === null ? UI.signal.idle : REGION_LABELS[focus]);
-  labels3d.frame(cam.zoom, cachedPos, dt);
 
   // paralaxe: segue o ponteiro; sem ponteiro, deriva devagar (parado, não deriva). Escrita só quando muda,
   // e só no palco (nas telas estreitas nada a usa)
@@ -618,7 +788,13 @@ function frame(ms: number) {
     const vx = String(kx / 1000);
     const vy = String(ky / 1000);
     for (const t of parallaxTargets) { t.style.setProperty('--px', vx); t.style.setProperty('--py', vy); }
+    pxNow = kx / 1000;
+    pyNow = ky / 1000;
   }
+  // o vidro que os rótulos evitam anda com a paralaxe e o balanço deste quadro (contas, sem ler o layout)
+  if (!compact) placeChrome();
+  // a região em destaque tem a vez nos rótulos logo depois do foco do teclado
+  labels3d.frame(cam.zoom, cachedPos, dt, focus);
 
   statsTimer += dt;
   if (statsTimer > 20) { statsTimer = 0; applyStats(); }
@@ -636,7 +812,8 @@ new MutationObserver(() => {
 }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
 // menos movimento pode ser ligado ou desligado no sistema com a página aberta
 if (motionQuery) {
-  const onMotion = () => { reduced = motionQuery.matches; applyMotion(); };
+  // sem movimento, a barra e as colunas param de andar com a paralaxe e o balanço: o vidro dos rótulos é medido de novo
+  const onMotion = () => { reduced = motionQuery.matches; applyMotion(); measureChrome(); };
   if (typeof motionQuery.addEventListener === 'function') motionQuery.addEventListener('change', onMotion);
   else motionQuery.addListener(onMotion);
 }
